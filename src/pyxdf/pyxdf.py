@@ -172,7 +172,8 @@ def load_xdf(
           .effective_srate sub-field), and (4) the scalar stream number (1-based
           integers). The three return values are (1) the (optionally modified) data, (2)
           the (optionally modified) time stamps, and (3) the (optionally modified)
-          header. (default: [])
+          header. An exception raised by the function propagates to the caller.
+          (default: [])
 
         Parameters for advanced failure recovery in clock synchronization:
 
@@ -356,14 +357,6 @@ def load_xdf(
                 try:
                     nsamples, stamps, values = _read_chunk3(f, temp[StreamId], chunklen)
                     logger.debug("  reading [%d,%d]", temp[StreamId].nchns, nsamples)
-                    # optionally send through the on_chunk function
-                    if on_chunk is not None:
-                        values, stamps, streams[StreamId] = on_chunk(
-                            values, stamps, streams[StreamId], StreamId
-                        )
-                    # append to the time series...
-                    temp[StreamId].time_series.append(values)
-                    temp[StreamId].time_stamps.append(stamps)
                 except Exception as e:  # noqa: BLE001 (tolerate any corruption in the chunk)
                     # an error occurred (perhaps a chopped-off file): emit a warning and
                     # scan forward to the next recognized chunk
@@ -372,6 +365,16 @@ def load_xdf(
                         "next boundary chunk."
                     )
                     _scan_forward(f)
+                else:
+                    # optionally send through the on_chunk function, outside of the
+                    # corruption handling so that its exceptions reach the caller
+                    if on_chunk is not None:
+                        values, stamps, streams[StreamId] = on_chunk(
+                            values, stamps, streams[StreamId], StreamId
+                        )
+                    # append to the time series...
+                    temp[StreamId].time_series.append(values)
+                    temp[StreamId].time_stamps.append(stamps)
             elif tag == 6:
                 # read [StreamFooter] chunk
                 xml_string = f.read(chunklen - 6)

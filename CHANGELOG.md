@@ -2,6 +2,9 @@
 ### Added
 - Add support for Python 3.15 ([#184](https://github.com/xdf-modules/pyxdf/pull/184) by [Clemens Brunner](https://github.com/cbrnr))
 
+### Changed
+- Raise exceptions of the `on_chunk` callback in `load_xdf`, which logged them as XDF file corruption and skipped all chunks up to the next boundary chunk ([#188](https://github.com/xdf-modules/pyxdf/pull/188) by [M-Colley](https://github.com/M-Colley))
+
 ### Removed
 - Drop support for Python 3.10, which has reached end of life ([#184](https://github.com/xdf-modules/pyxdf/pull/184) by [Clemens Brunner](https://github.com/cbrnr))
 

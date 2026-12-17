@@ -290,7 +290,14 @@ def load_xdf(
                 break
 
             # read [Tag]
-            tag = struct.unpack("<H", f.read(2))[0]
+            tag_bytes = f.read(2)
+            if len(tag_bytes) < 2:
+                logger.error(
+                    "found likely XDF file corruption (chunk tag cut off), "
+                    "reached end of file."
+                )
+                break
+            tag = struct.unpack("<H", tag_bytes)[0]
             # only query the position and format the message when it is logged,
             # because this runs once per chunk
             log_str = " Read tag: %d at %d bytes, length=%d"
@@ -384,8 +391,18 @@ def load_xdf(
                     )
             elif tag == 4:
                 # read [ClockOffset] chunk
-                temp[StreamId].clock_times.append(struct.unpack("<d", f.read(8))[0])
-                temp[StreamId].clock_values.append(struct.unpack("<d", f.read(8))[0])
+                try:
+                    clock_time, clock_value = struct.unpack("<dd", f.read(16))
+                except struct.error as e:
+                    # a chopped-off file: keep the data read so far
+                    logger.error(
+                        f"found likely XDF file corruption ({e}), scanning forward to "
+                        "next boundary chunk."
+                    )
+                    _scan_forward(f)
+                else:
+                    temp[StreamId].clock_times.append(clock_time)
+                    temp[StreamId].clock_values.append(clock_value)
             else:
                 # skip other chunk types (Boundary, ...)
                 f.read(chunklen - 2)
@@ -618,14 +635,12 @@ def _read_varlen_int(f):
     if not f.readinto(_read_varlen_int_buf):
         raise EOFError()
     nbytes = _read_varlen_int_buf[0]
-    if nbytes == 1:
-        return ord(f.read(1))
-    elif nbytes == 4:
-        return struct.unpack("<I", f.read(4))[0]
-    elif nbytes == 8:
-        return struct.unpack("<Q", f.read(8))[0]
-    else:
+    if nbytes not in (1, 4, 8):
         raise RuntimeError("invalid variable-length integer encountered.")
+    value = f.read(nbytes)
+    if len(value) < nbytes:  # the file ends inside the length
+        raise EOFError()
+    return int.from_bytes(value, "little")
 
 
 def _xml2dict(t):
@@ -1125,9 +1140,15 @@ def _read_chunks(f):
             chunk["nbytes"] = _read_varlen_int(f)
         except EOFError:
             return
-        chunk["tag"] = struct.unpack("<H", f.read(2))[0]
+        tag = f.read(2)
+        if len(tag) < 2:  # the file ends inside the chunk tag
+            return
+        chunk["tag"] = struct.unpack("<H", tag)[0]
         if chunk["tag"] in [2, 3, 4, 6]:
-            chunk["stream_id"] = struct.unpack("<I", f.read(4))[0]
+            stream_id = f.read(4)
+            if len(stream_id) < 4:  # the file ends inside the stream id
+                return
+            chunk["stream_id"] = struct.unpack("<I", stream_id)[0]
             if chunk["tag"] == 2:  # parse StreamHeader chunk
                 # if you edit, check for consistency with parsing in load_xdf
                 msg = f.read(chunk["nbytes"] - 6).decode("utf-8", "replace")

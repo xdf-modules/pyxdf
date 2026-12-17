@@ -5,6 +5,9 @@
 ### Removed
 - Drop support for Python 3.10, which has reached end of life ([#184](https://github.com/xdf-modules/pyxdf/pull/184) by [Clemens Brunner](https://github.com/cbrnr))
 
+### Fixed
+- Keep the data read so far when a file ends inside a chunk tag or a ClockOffset chunk, which raised `struct.error` in `load_xdf`, and let `resolve_streams` list the streams of such a file ([#189](https://github.com/xdf-modules/pyxdf/pull/189) by [M-Colley](https://github.com/M-Colley))
+
 ## [1.18.0] - 2026-10-28
 ### Changed
 - Speed up `load_xdf` by reading each numeric samples chunk at once instead of sample by sample (about 2.5–5x faster on typical EEG recordings with byte-identical time series), only formatting per-chunk debug messages when they are logged, and simplifying the jitter removal and robust clock offset fits ([#180](https://github.com/xdf-modules/pyxdf/pull/180) by [Clemens Brunner](https://github.com/cbrnr))

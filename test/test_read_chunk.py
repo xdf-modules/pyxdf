@@ -96,6 +96,39 @@ def _load(raw):
     return streams[0]
 
 
+def test_on_chunk_exception_reaches_caller():
+    """An exception raised by the on_chunk callback is not treated as corruption."""
+    data, _, chunks = _make_stream()
+    raw = _make_file("float32", data.shape[1], chunks)
+
+    def on_chunk(values, stamps, info, stream_id):
+        raise ValueError("bug in user callback")
+
+    with pytest.raises(ValueError, match="bug in user callback"):
+        load_xdf(io.BytesIO(raw), on_chunk=on_chunk)
+
+
+def test_on_chunk_result_is_used_for_every_chunk():
+    """The values returned by the on_chunk callback replace those of each chunk."""
+    data, stamps, chunks = _make_stream()
+    raw = _make_file("float32", data.shape[1], chunks)
+    calls = []
+
+    def on_chunk(values, stamps, info, stream_id):
+        calls.append(stream_id)
+        return values * 2, stamps, info
+
+    streams, _ = load_xdf(
+        io.BytesIO(raw),
+        on_chunk=on_chunk,
+        synchronize_clocks=False,
+        dejitter_timestamps=False,
+    )
+    assert calls == [1] * len(chunks)
+    np.testing.assert_array_equal(streams[0]["time_series"], data * 2)
+    np.testing.assert_array_equal(streams[0]["time_stamps"], stamps)
+
+
 @pytest.mark.parametrize(
     "fmt", ["int8", "int16", "int32", "int64", "float32", "double64"]
 )

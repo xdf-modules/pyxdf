@@ -5,7 +5,7 @@ import struct
 import numpy as np
 import pytest
 
-from pyxdf import load_xdf
+from pyxdf import load_xdf, resolve_streams
 from pyxdf.pyxdf import StreamData, _parse_numeric_samples, _robust_fit
 
 SRATE = 100
@@ -170,6 +170,43 @@ def test_read_numeric_samples_truncated(mode, cut, caplog):
     n = len(data) - 10  # the last chunk is dropped
     np.testing.assert_array_equal(stream["time_series"], data[:n])
     np.testing.assert_array_equal(stream["time_stamps"], stamps[:n])
+
+
+def _clock_offset(time, value):
+    return _chunk(4, struct.pack("<dd", time, value), 1)
+
+
+def _file_with_clock_offsets(nsamples=40, chunk_size=10):
+    """Create a file in which a ClockOffset chunk follows every samples chunk."""
+    data, stamps, chunks = _make_stream(nsamples=nsamples, chunk_size=chunk_size)
+    parts = [_make_file("float32", data.shape[1], [])]
+    for i, c in enumerate(chunks):
+        parts += [_chunk(3, c, 1), _clock_offset(T0 + i, 0.01 * i)]
+    return data, stamps, parts
+
+
+@pytest.mark.parametrize("kept", range(1, 24))
+def test_read_file_cut_in_last_clock_offset_chunk(kept, caplog):
+    """A file cut off inside a ClockOffset chunk keeps earlier data and logs an error."""
+    data, stamps, parts = _file_with_clock_offsets()
+    raw = b"".join(parts[:-1]) + parts[-1][:kept]
+    with caplog.at_level(logging.ERROR, logger="pyxdf.pyxdf"):
+        stream = _load(raw)
+    assert "corrupt" in caplog.text
+    np.testing.assert_array_equal(stream["time_series"], data)
+    np.testing.assert_array_equal(stream["time_stamps"], stamps)
+    assert stream["clock_times"] == [T0 + i for i in range(3)]
+    assert stream["clock_values"] == [0.01 * i for i in range(3)]
+
+
+@pytest.mark.parametrize("kept", range(1, 24))
+def test_resolve_streams_file_cut_in_last_clock_offset_chunk(kept, tmp_path):
+    """resolve_streams lists the streams of a file cut off inside a ClockOffset chunk."""
+    _, _, parts = _file_with_clock_offsets()
+    path = tmp_path / "cut.xdf"
+    path.write_bytes(b"".join(parts[:-1]) + parts[-1][:kept])
+    infos = resolve_streams(str(path))
+    assert [info["stream_id"] for info in infos] == [1]
 
 
 def test_read_numeric_samples_empty_chunk():

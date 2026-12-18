@@ -152,9 +152,9 @@ def _file_with_clock_offsets(nsamples=40, chunk_size=10):
     return data, stamps, parts
 
 
-@pytest.mark.parametrize("kept", range(2, 24))
+@pytest.mark.parametrize("kept", range(1, 24))
 def test_read_file_cut_in_last_clock_offset_chunk(kept, caplog):
-    """A file cut off inside a chunk tag or a ClockOffset chunk keeps earlier data."""
+    """A file cut off inside a ClockOffset chunk keeps earlier data and logs an error."""
     data, stamps, parts = _file_with_clock_offsets()
     raw = b"".join(parts[:-1]) + parts[-1][:kept]
     with caplog.at_level(logging.ERROR, logger="pyxdf.pyxdf"):

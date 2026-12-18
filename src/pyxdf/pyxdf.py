@@ -271,7 +271,11 @@ def load_xdf(
             try:
                 # read [NumLengthBytes], [Length]
                 chunklen = _read_varlen_int(f)
-            except EOFError:
+            except EOFError as e:
+                if e.args:  # the file ends inside the chunk length
+                    logger.error(
+                        f"found likely XDF file corruption ({e}), reached end of file."
+                    )
                 break
             except Exception:
                 logger.exception("Error reading chunk length")
@@ -639,7 +643,7 @@ def _read_varlen_int(f):
         raise RuntimeError("invalid variable-length integer encountered.")
     value = f.read(nbytes)
     if len(value) < nbytes:  # the file ends inside the length
-        raise EOFError()
+        raise EOFError("unexpected end of file in variable-length integer")
     return int.from_bytes(value, "little")
 
 

@@ -6,6 +6,7 @@
 - Drop support for Python 3.10, which has reached end of life ([#184](https://github.com/xdf-modules/pyxdf/pull/184) by [Clemens Brunner](https://github.com/cbrnr))
 
 ### Fixed
+- Propagate exceptions raised in the `on_chunk` callback of `load_xdf` instead of logging them as XDF file corruption and skipping all chunks up to the next boundary chunk ([#188](https://github.com/xdf-modules/pyxdf/pull/188) by [Mark Colley](https://github.com/M-Colley))
 - Keep the data read so far when a file ends inside a chunk tag or a ClockOffset chunk, which raised `struct.error` in `load_xdf`, and let `resolve_streams` list the streams of such a file ([#189](https://github.com/xdf-modules/pyxdf/pull/189) by [Mark Colley](https://github.com/M-Colley))
 
 ## [1.18.0] - 2026-10-28

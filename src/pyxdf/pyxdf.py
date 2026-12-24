@@ -532,7 +532,10 @@ def _read_chunk3(f, s, chunklen):
             s.last_timestamp = stamps[k]
             # read the values
             for ch in range(s.nchns):
-                raw = f.read(_read_varlen_int(f))
+                nbytes = _read_varlen_int(f)
+                raw = f.read(nbytes)
+                if len(raw) < nbytes:
+                    raise EOFError("unexpected end of file in samples chunk")
                 values[k][ch] = raw.decode(errors="replace")
     else:
         # number of bytes left in the chunk after [Tag] (2 bytes), [StreamId] (4

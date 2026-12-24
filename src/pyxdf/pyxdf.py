@@ -682,17 +682,20 @@ def _scan_forward(f):
             0xE4,
         ]
     )
+    tail = b""  # end of the previous block, because the signature can span two blocks
     while True:
-        curpos = f.tell()
-        block = f.read(blocklen)
+        curpos = f.tell() - len(tail)
+        data = f.read(blocklen)
+        block = tail + data
         matchpos = block.find(signature)
         if matchpos != -1:
             f.seek(curpos + matchpos + len(signature))
             logger.debug("  scan forward found a boundary chunk.")
             return True
-        if len(block) < blocklen:
+        if len(data) < blocklen:
             logger.debug("  scan forward reached end of file with no match.")
             return False
+        tail = block[1 - len(signature) :]
 
 
 def _find_segment_indices(b_breaks):

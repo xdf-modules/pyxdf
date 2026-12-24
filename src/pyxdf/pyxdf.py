@@ -1062,10 +1062,15 @@ def match_streaminfos(stream_infos, parameters, *, case_sensitive=True):
     for request in parameters:
         for info in stream_infos:
             for key in request:
-                if case_sensitive:
-                    match = info[key] == request[key]
-                else:
-                    match = info[key].lower() == request[key].lower()
+                value, requested = info[key], request[key]
+                # numbers and missing values (None) have no case
+                if (
+                    not case_sensitive
+                    and isinstance(value, str)
+                    and isinstance(requested, str)
+                ):
+                    value, requested = value.lower(), requested.lower()
+                match = value == requested
                 if not match:
                     break
             if match:

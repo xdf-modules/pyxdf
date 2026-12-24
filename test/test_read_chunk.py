@@ -6,7 +6,12 @@ import numpy as np
 import pytest
 
 from pyxdf import load_xdf, resolve_streams
-from pyxdf.pyxdf import StreamData, _parse_numeric_samples, _robust_fit
+from pyxdf.pyxdf import (
+    StreamData,
+    _parse_numeric_samples,
+    _robust_fit,
+    _scan_forward,
+)
 
 SRATE = 100
 T0 = 1000.123
@@ -273,3 +278,14 @@ def test_robust_fit_matches_reference(n, rho):
     np.testing.assert_allclose(
         _robust_fit(A, y, rho=rho), _robust_fit_reference(A, y, rho=rho), rtol=1e-9
     )
+
+
+@pytest.mark.parametrize("offset", [-17, -16, -15, -8, -1, 0, 1])
+@pytest.mark.parametrize("nblocks", [1, 2])
+def test_scan_forward_signature_across_blocks(offset, nblocks):
+    """A boundary signature is found even if it spans two of the blocks read."""
+    signature = bytes.fromhex("43a546dccbf5410fb30ed5467383cbe4")
+    start = nblocks * 2**20 + offset
+    f = io.BytesIO(b"\x00" * start + signature + b"next chunk")
+    assert _scan_forward(f)
+    assert f.read() == b"next chunk"

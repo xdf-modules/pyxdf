@@ -172,6 +172,21 @@ def test_read_numeric_samples_truncated(mode, cut, caplog):
     np.testing.assert_array_equal(stream["time_stamps"], stamps[:n])
 
 
+@pytest.mark.parametrize("cut", range(1, 14))
+def test_read_string_samples_truncated(cut, caplog):
+    """A string chunk cut off at the end of the file is dropped instead of misread."""
+    chunks = [
+        _varlen(1) + b"\x08" + struct.pack("<d", stamp) + _varlen(len(value)) + value
+        for stamp, value in [(T0, b"start"), (T0 + 1, b"stimulus/left")]
+    ]
+    raw = _make_file("string", 1, chunks)[:-cut]
+    with caplog.at_level(logging.ERROR, logger="pyxdf.pyxdf"):
+        stream = _load(raw)
+    assert "corruption" in caplog.text
+    assert stream["time_series"] == [["start"]]
+    np.testing.assert_array_equal(stream["time_stamps"], [T0])
+
+
 def _clock_offset(time, value):
     return _chunk(4, struct.pack("<dd", time, value), 1)
 

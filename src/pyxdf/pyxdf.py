@@ -432,7 +432,7 @@ def load_xdf(
             if stream.fmt == "string":
                 stream.time_series = []
             else:
-                stream.time_series = np.zeros((0, stream.nchns))
+                stream.time_series = np.zeros((0, stream.nchns), dtype=stream.dtype)
 
     # perform (fault-tolerant) clock synchronization if requested
     if synchronize_clocks:

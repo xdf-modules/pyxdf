@@ -10,6 +10,7 @@
 - Propagate exceptions raised in the `on_chunk` callback of `load_xdf` instead of logging them as XDF file corruption and skipping all chunks up to the next boundary chunk ([#188](https://github.com/xdf-modules/pyxdf/pull/188) by [Mark Colley](https://github.com/M-Colley))
 - Keep the data read so far when a file ends inside a chunk tag or a ClockOffset chunk, which raised `struct.error` in `load_xdf`, and let `resolve_streams` list the streams of such a file ([#189](https://github.com/xdf-modules/pyxdf/pull/189) by [Mark Colley](https://github.com/M-Colley))
 - Drop a string samples chunk that is cut off at the end of the file instead of returning its last value truncated ([#191](https://github.com/xdf-modules/pyxdf/pull/191) by [Ranjan Sharma](https://github.com/Konseptt))
+- Fix `TypeError` in `playback_lsl` for streams with an empty `type`, `acquisition`, `channels` or `channel` element in their header ([#195](https://github.com/xdf-modules/pyxdf/pull/195) by [Mark Colley](https://github.com/M-Colley))
 
 ## [1.18.0] - 2026-10-28
 ### Changed

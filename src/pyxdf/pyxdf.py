@@ -226,8 +226,8 @@ def load_xdf(
             'float32', 'double64', 'string').
           - 'nominal_srate': Nominal sampling rate of the stream (as declared by the
             device); zero for streams with irregular sampling rate.
-          - 'effective_srate': Effective (measured) sampling rate of the stream if
-            regular (otherwise omitted).
+          - 'effective_srate': Effective (measured) sampling rate, or zero for
+            irregular streams or when no segment has positive duration.
           - 'desc': Dict with any domain-specific meta-data.
 
         fileheader : Dict with file header contents in the 'info' field.
@@ -432,7 +432,7 @@ def load_xdf(
             if stream.fmt == "string":
                 stream.time_series = []
             else:
-                stream.time_series = np.zeros((0, stream.nchns))
+                stream.time_series = np.zeros((0, stream.nchns), dtype=stream.dtype)
 
     # perform (fault-tolerant) clock synchronization if requested
     if synchronize_clocks:
@@ -461,7 +461,8 @@ def load_xdf(
             # initialize effective_srate in case jitter_removal was not selected
             if stream.srate != 0 and len(stream.time_stamps) > 1:
                 duration = stream.time_stamps[-1] - stream.time_stamps[0]
-                stream.effective_srate = (len(stream.time_stamps) - 1) / duration
+                if duration > 0:
+                    stream.effective_srate = (len(stream.time_stamps) - 1) / duration
             # initialize segment list in case jitter_removal was not selected
             if len(stream.time_stamps) > 0:
                 stream.segments.append((0, len(stream.time_stamps) - 1))  # inclusive
@@ -505,7 +506,7 @@ def open_xdf(file):
         if not filename.resolve().exists():
             raise FileNotFoundError(f"file {filename} does not exist.")
 
-        if filename.suffix == ".xdfz" or filename.suffixes == [".xdf", ".gz"]:
+        if filename.suffix == ".xdfz" or filename.suffixes[-2:] == [".xdf", ".gz"]:
             f = gzip.open(str(filename), "rb")  # noqa: SIM115 (returned open for caller)
         else:
             f = open(str(filename), "rb")  # noqa: SIM115 (returned open for caller)
@@ -973,13 +974,12 @@ def _jitter_removal(
                     slope = np.dot(idx, y - y_mean) / (n * (n**2 - 1) / 12)
                     y[:] = y_mean + slope * idx
 
-            # Recalculate effective_srate if possible
-            counts = (stop_idx + 1) - start_idx
-            if np.any(counts > 1):
-                # Calculate segment durations
-                durations = stream.time_stamps[stop_idx] - stream.time_stamps[start_idx]
-                # Calculate effective srate as weighted mean
-                stream.effective_srate = np.sum(counts - 1) / np.sum(durations)
+            # Count intervals and elapsed time only for segments that advance in time.
+            durations = stream.time_stamps[stop_idx] - stream.time_stamps[start_idx]
+            valid = durations > 0
+            if np.any(valid):
+                intervals = stop_idx[valid] - start_idx[valid]
+                stream.effective_srate = np.sum(intervals) / np.sum(durations[valid])
 
             srate, effective_srate = stream.srate, stream.effective_srate
             if np.abs(srate - effective_srate) / srate > 0.1:
@@ -1061,10 +1061,15 @@ def match_streaminfos(stream_infos, parameters, *, case_sensitive=True):
     for request in parameters:
         for info in stream_infos:
             for key in request:
-                if case_sensitive:
-                    match = info[key] == request[key]
-                else:
-                    match = info[key].lower() == request[key].lower()
+                value, requested = info[key], request[key]
+                # numbers and missing values (None) have no case
+                if (
+                    not case_sensitive
+                    and isinstance(value, str)
+                    and isinstance(requested, str)
+                ):
+                    value, requested = value.lower(), requested.lower()
+                match = value == requested
                 if not match:
                     break
             if match:

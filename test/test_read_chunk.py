@@ -102,6 +102,22 @@ def _load(raw):
     return streams[0]
 
 
+@pytest.mark.parametrize("dejitter", [False, True])
+@pytest.mark.parametrize("stamps", [[1.0, 1.0], [2.0, 1.0]])
+def test_effective_srate_without_positive_duration(stamps, dejitter):
+    data = np.array([[1], [2]], dtype=np.int16)
+    chunk = _samples(data, stamps, [True, True])
+    streams, _ = load_xdf(
+        io.BytesIO(_make_file("int16", 1, [chunk])),
+        synchronize_clocks=False,
+        dejitter_timestamps=dejitter,
+    )
+    stream = streams[0]
+    assert stream["info"]["effective_srate"] == 0
+    np.testing.assert_array_equal(stream["time_stamps"], stamps)
+    np.testing.assert_array_equal(stream["time_series"], data)
+
+
 def test_on_chunk_exception_reaches_caller():
     """An exception raised by the on_chunk callback is not treated as corruption."""
     data, _, chunks = _make_stream()

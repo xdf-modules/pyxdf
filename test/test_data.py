@@ -40,6 +40,24 @@ def test_match_streaminfos():
 
 
 @pytest.mark.parametrize(
+    "parameters, expected",
+    [
+        ([{"type": "eeg"}], [2]),
+        ([{"name": "AMP", "nominal_srate": 500}], [2]),
+        ([{"type": None}], [1]),
+    ],
+)
+def test_match_streaminfos_case_insensitive_non_string(parameters, expected):
+    """Values that are not strings are compared as they are."""
+    stream_infos = [
+        {"stream_id": 1, "name": "Keyboard", "type": None, "nominal_srate": 0.0},
+        {"stream_id": 2, "name": "amp", "type": "EEG", "nominal_srate": 500.0},
+    ]
+    matches = match_streaminfos(stream_infos, parameters, case_sensitive=False)
+    assert matches == expected
+
+
+@pytest.mark.parametrize(
     "select_streams, expected",
     [
         (46202862, [46202862]),
@@ -341,8 +359,11 @@ def test_clock_resets_file(synchronize_clocks, dejitter_timestamps):
         assert streams[i]["info"]["effective_srate"] == pytest.approx(92.934, abs=1e-3)
         assert streams[i]["info"]["segments"] == [(0, 12875), (12876, 27814)]
     else:
-        # Effective srate will be incorrect.
-        assert streams[i]["info"]["effective_srate"] != pytest.approx(92.934, abs=1e-3)
+        # Without clock synchronization the last raw timestamp precedes the first.
+        expected_rate = 48.541 if synchronize_clocks else 0
+        assert streams[i]["info"]["effective_srate"] == pytest.approx(
+            expected_rate, abs=1e-3
+        )
         assert streams[i]["info"]["segments"] == [(0, 27814)]
 
     assert streams[i]["info"]["clock_segments"] == (

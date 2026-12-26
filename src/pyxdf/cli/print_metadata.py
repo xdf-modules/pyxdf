@@ -16,6 +16,9 @@ def main(fname: str):
 
     print(f"Found {len(streams)} streams:")
     for ix, stream in enumerate(streams):
+        info = stream["info"]
+        # these header elements are optional
+        name, type_, uid = (info.get(k, [None])[0] for k in ("name", "type", "uid"))
         msg = (
             "Stream {}: {} - type {} - uid {} - shape {} in {} segments at {} "
             "(effective {}) Hz"
@@ -23,13 +26,13 @@ def main(fname: str):
         print(
             msg.format(
                 ix + 1,
-                stream["info"]["name"][0],
-                stream["info"]["type"][0],
-                stream["info"]["uid"][0],
-                (int(stream["info"]["channel_count"][0]), len(stream["time_stamps"])),
-                len(stream["info"]["segments"]),
-                stream["info"]["nominal_srate"][0],
-                stream["info"]["effective_srate"],
+                name,
+                type_,
+                uid,
+                (int(info["channel_count"][0]), len(stream["time_stamps"])),
+                len(info["segments"]),
+                info["nominal_srate"][0],
+                info["effective_srate"],
             )
         )
         if any(stream["time_stamps"]):

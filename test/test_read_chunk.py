@@ -386,3 +386,23 @@ def test_scan_forward_signature_across_blocks(offset, nblocks):
     f = io.BytesIO(b"\x00" * start + signature + b"next chunk")
     assert _scan_forward(f)
     assert f.read() == b"next chunk"
+
+
+@pytest.mark.parametrize("offset", [0, 1e6, 1.7e9])
+def test_robust_fit_converges_for_large_offsets(offset, monkeypatch):
+    """Large clock offsets do not require more iterations."""
+    rng = np.random.default_rng(0)
+    winsor_threshold = 1e-4
+    t = 1000 + 5.0 * np.arange(100)
+    v = offset + rng.normal(0, 1e-4, len(t))
+    A = np.column_stack([np.ones(len(t)), t / winsor_threshold])
+    iterations = []
+    cholesky = np.linalg.cholesky
+
+    def count(a):
+        iterations.append(1)
+        return cholesky(a)
+
+    monkeypatch.setattr(np.linalg, "cholesky", count)
+    _robust_fit(A, v / winsor_threshold)
+    assert len(iterations) < 100

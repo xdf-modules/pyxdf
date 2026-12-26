@@ -1118,6 +1118,9 @@ def _robust_fit(A, y, iters=1000, tol=1e-9):
     A = np.copy(A)  # don't mutate input.
     offset = np.min(A[:, 1])
     A[:, 1] -= offset
+    # also center the targets, so that rounding errors of large values stay below tol
+    center = np.median(y)
+    y = y - center
     weights = np.ones(len(y))
     fitted = np.full(len(y), np.inf)
     for k in range(iters):
@@ -1129,7 +1132,7 @@ def _robust_fit(A, y, iters=1000, tol=1e-9):
             break
         # residuals above 1 only have a linear influence
         weights = 1 / np.maximum(1, np.abs(fitted - y))
-    x[0] -= x[1] * offset
+    x[0] += center - x[1] * offset
     return x
 
 

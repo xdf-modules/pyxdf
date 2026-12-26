@@ -7,6 +7,7 @@
 
 ### Fixed
 - Find the next boundary chunk after file corruption even if its signature spans two of the 1 MiB blocks read while scanning, which skipped the data up to a later boundary chunk or the end of the file ([#190](https://github.com/xdf-modules/pyxdf/pull/190) by [Ranjan Sharma](https://github.com/Konseptt))
+- Synchronize the samples before a restart of the clock, for example because the computer was restarted during the recording, with the clock offsets from the same time; `load_xdf` used the offsets measured after the restart if the recording began soon after the clock was started ([#199](https://github.com/xdf-modules/pyxdf/pull/199) by [Mark Colley](https://github.com/M-Colley))
 - Propagate exceptions raised in the `on_chunk` callback of `load_xdf` instead of logging them as XDF file corruption and skipping all chunks up to the next boundary chunk ([#188](https://github.com/xdf-modules/pyxdf/pull/188) by [Mark Colley](https://github.com/M-Colley))
 - Keep the data read so far when a file ends inside a chunk tag or a ClockOffset chunk, which raised `struct.error` in `load_xdf`, and let `resolve_streams` list the streams of such a file ([#189](https://github.com/xdf-modules/pyxdf/pull/189) by [Mark Colley](https://github.com/M-Colley))
 - Drop a string samples chunk that is cut off at the end of the file instead of returning its last value truncated ([#191](https://github.com/xdf-modules/pyxdf/pull/191) by [Ranjan Sharma](https://github.com/Konseptt))

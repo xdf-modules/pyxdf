@@ -11,12 +11,13 @@ import pyxdf
 
 def _create_info_from_xdf_stream_header(header):
     new_info = pylsl.StreamInfo(
-        name=header["name"][0],
-        type=header["type"][0] or "",
+        # these header elements are optional, but LSL requires a name
+        name=header.get("name", [None])[0] or "untitled",
+        type=header.get("type", [None])[0] or "",
         channel_count=int(header["channel_count"][0]),
         nominal_srate=float(header["nominal_srate"][0]),
         channel_format=header["channel_format"][0],
-        source_id=header["source_id"][0] if "source_id" in header else "",
+        source_id=header.get("source_id", [None])[0] or "",
     )
     desc = new_info.desc()
     if "desc" in header and header["desc"][0] is not None:

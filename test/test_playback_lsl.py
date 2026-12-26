@@ -94,3 +94,17 @@ def test_loop_plays_marker_at_end_of_file(monkeypatch):
     markers = _stream("markers", [0, 5, 10], [1, 2, 3], 0)
     pushed = _play(monkeypatch, [markers], loop=True)
     assert pushed[0][:9] == 3 * [1, 2, 3]
+
+
+@pytest.mark.parametrize("empty", [{}, {"name": [None], "type": [None]}])
+def test_stream_info_without_optional_elements(empty):
+    header = {
+        "channel_count": ["1"],
+        "nominal_srate": ["10"],
+        "channel_format": ["int8"],
+        **empty,
+    }
+    info = playback_lsl._create_info_from_xdf_stream_header(header)
+    assert info.name() == "untitled"
+    assert info.type() == ""
+    assert info.source_id() == ""

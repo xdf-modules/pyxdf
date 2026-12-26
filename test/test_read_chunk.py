@@ -270,6 +270,30 @@ def test_resolve_streams_file_cut_in_last_clock_offset_chunk(kept, tmp_path):
     assert [info["stream_id"] for info in infos] == [1]
 
 
+def test_resolve_streams_damaged_file(tmp_path, caplog):
+    """resolve_streams finds the same streams as load_xdf after damaged data."""
+    _, _, chunks = _make_stream()
+    raw = _make_file("float32", 3, chunks)
+    boundary = _chunk(5, bytes.fromhex("43a546dccbf5410fb30ed5467383cbe4"))
+    second = _make_file("float32", 3, chunks)[len(b"XDF:") :]
+    second = second.replace(struct.pack("<HI", 2, 1), struct.pack("<HI", 2, 2))
+    second = second.replace(struct.pack("<HI", 3, 1), struct.pack("<HI", 3, 2))
+    path = tmp_path / "damaged.xdf"
+    # A crash can leave zeros at the end of a file
+    for content, expected in [
+        (raw + bytes(100), [1]),
+        (raw + bytes(100) + boundary + second, [1, 2]),
+    ]:
+        path.write_bytes(content)
+        caplog.clear()
+        with caplog.at_level(logging.ERROR, logger="pyxdf.pyxdf"):
+            infos = resolve_streams(str(path))
+        assert "corruption" in caplog.text
+        assert [info["stream_id"] for info in infos] == expected
+        streams, _ = load_xdf(str(path))
+        assert [stream["info"]["stream_id"] for stream in streams] == expected
+
+
 def test_read_numeric_samples_empty_chunk():
     """Chunks without samples are read without affecting the deduced time stamps."""
     data, stamps, chunks = _make_stream(mode="first")

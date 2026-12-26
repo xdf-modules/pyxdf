@@ -578,6 +578,64 @@ def test_sync_clock_jumps_forward_backward_tdiffs(clock_offsets, tdiff, clock_td
 
 
 @pytest.mark.parametrize(
+    "restart",
+    [
+        10,  # below the first clock time, but closer to it than the last one
+        100,  # at the first clock time
+        400,  # between the first and the last clock time
+    ],
+)
+@pytest.mark.parametrize("tdiff", [1 / 10, 7])
+def test_sync_clock_restarts_near_earlier_times(restart, tdiff):
+    """All samples are synchronized with the offsets measured in the same segment."""
+    # clock time at the start, duration, and time of the recording computer
+    segments = [(100, 600, 1000), (restart, 60, 1650)]
+    clock_times, clock_values, time_stamps, expected = [], [], [], []
+    for start, duration, recorder in segments:
+        clock_times += [start + t for t in range(0, duration, 5)]
+        clock_values += [recorder - start] * (duration // 5)
+        time_stamps.append(start + np.arange(0, duration, tdiff))
+        expected.append(recorder + np.arange(0, duration, tdiff))
+    streams = {
+        1: MockStreamData(
+            time_stamps=np.hstack(time_stamps),
+            clock_times=clock_times,
+            clock_values=clock_values,
+        )
+    }
+    _clock_sync(streams)
+    np.testing.assert_allclose(
+        streams[1].time_stamps, np.hstack(expected), rtol=0, atol=1e-6
+    )
+    n = len(time_stamps[0])
+    np.testing.assert_equal(
+        streams[1].clock_segments, [(0, n - 1), (n, n + len(time_stamps[1]) - 1)]
+    )
+
+
+@pytest.mark.parametrize(
+    ("time_stamps", "expected"),
+    [
+        ([120, 300], [1020, 1200]),  # samples only before the restart
+        ([12, 30], [1652, 1670]),  # samples only after the restart
+    ],
+)
+def test_sync_clock_restart_with_empty_segment(time_stamps, expected):
+    clock_times = [*range(100, 700, 5), *range(10, 70, 5)]
+    clock_values = [900] * 120 + [1640] * 12
+    streams = {
+        1: MockStreamData(
+            time_stamps=time_stamps,
+            clock_times=clock_times,
+            clock_values=clock_values,
+        )
+    }
+    _clock_sync(streams)
+    np.testing.assert_allclose(streams[1].time_stamps, expected, rtol=0, atol=1e-6)
+    np.testing.assert_equal(streams[1].clock_segments, [(0, 1)])
+
+
+@pytest.mark.parametrize(
     "clock_times",
     [
         # Negative final clock time: always segmented

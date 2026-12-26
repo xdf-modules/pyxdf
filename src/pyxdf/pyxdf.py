@@ -992,41 +992,39 @@ def _jitter_removal(
 
 
 # noinspection PyTypeChecker
-def _robust_fit(A, y, rho=1, iters=1000):
+def _robust_fit(A, y, iters=1000, tol=1e-9):
     """Perform a robust linear regression using the Huber loss function.
 
-    solves the following problem via ADMM for x:
+    solves the following problem via iteratively reweighted least squares for x:
         minimize 1/2*sum(huber(A*x - y))
+
+    The size of outliers does not affect the number of iterations. The ADMM solver used
+    by the Matlab importer moves the fitted values by about 1 per iteration at most, so
+    it stops far from the solution if there are large outliers.
 
     Args:
         A : design matrix
         y : target variable
-        rho : augmented Lagrangian variable (default: 1)
-        iters : number of iterations to perform (default: 1000)
+        iters : maximum number of iterations to perform (default: 1000)
+        tol : stop when no fitted value changes by more than this (default: 1e-9)
 
     Returns:
         x : solution for x
-
-    Based on the ADMM Matlab codes also found at:
-    http://www.stanford.edu/~boyd/papers/distr_opt_stat_learning_admm.html
     """
     A = np.copy(A)  # don't mutate input.
     offset = np.min(A[:, 1])
     A[:, 1] -= offset
-    L = np.linalg.cholesky(np.dot(A.T, A))
-    # the x-update solves (A'A) x = A'(y + z - u), so precompute (A'A)^-1 A'
-    P = np.linalg.solve(L.T, np.linalg.solve(L, A.T))
-    # the z-update is the Huber proximal operator, which makes the u-update
-    # u = d - z = clip(d, -thresh, thresh) / (1 + rho), so z - u = d - 2u
-    thresh = 1 + 1 / rho
-    u = np.zeros_like(y)
-    z_minus_u = np.zeros_like(y)
-    x = np.zeros(A.shape[1])
+    weights = np.ones(len(y))
+    fitted = np.full(len(y), np.inf)
     for k in range(iters):
-        x = np.dot(P, y + z_minus_u)
-        d = np.dot(A, x) - y + u
-        u = np.clip(d, -thresh, thresh) / (1 + rho)
-        z_minus_u = d - 2 * u
+        WA = A * weights[:, np.newaxis]
+        L = np.linalg.cholesky(np.dot(A.T, WA))
+        x = np.linalg.solve(L.T, np.linalg.solve(L, np.dot(WA.T, y)))
+        previous, fitted = fitted, np.dot(A, x)
+        if np.max(np.abs(fitted - previous)) <= tol:
+            break
+        # residuals above 1 only have a linear influence
+        weights = 1 / np.maximum(1, np.abs(fitted - y))
     x[0] -= x[1] * offset
     return x
 

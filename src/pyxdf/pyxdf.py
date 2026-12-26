@@ -55,6 +55,9 @@ class StreamData:
         self.clock_times = []
         # list of clock offset measurement values (in seconds)
         self.clock_values = []
+        # for each samples chunk, the number of clock offsets preceding it in the file
+        # and its number of samples
+        self.chunk_positions = []
         # last observed time stamp, for delta decompression
         self.last_timestamp = 0.0
         # nominal sampling interval, in seconds, for delta decompression
@@ -386,6 +389,9 @@ def load_xdf(
                     # append to the time series...
                     temp[StreamId].time_series.append(values)
                     temp[StreamId].time_stamps.append(stamps)
+                    temp[StreamId].chunk_positions.append(
+                        (len(temp[StreamId].clock_times), len(stamps))
+                    )
             elif tag == 6:
                 # read [StreamFooter] chunk
                 xml_string = f.read(chunklen - 6)
@@ -810,6 +816,48 @@ def _find_clock_restart(time_stamps, current, following):
     return index[0].item() if index.size else len(time_stamps)
 
 
+def _offsets_before_samples(stream, segments, tolerance=10):
+    """Return the number of clock offsets preceding each sample in the file.
+
+    A recording program writes samples and clock offsets in the order in which they
+    arrive, so a sample between two clock offsets of a segment belongs to it. Other
+    programs may write the chunks in a different order.
+
+    Args:
+        stream : StreamData
+        segments : list of tuples of the first and last clock offset index of each
+          segment.
+        tolerance : maximum distance of a sample from the clock times of its segment,
+          in seconds (default: 10).
+
+    Returns:
+        counts : 1D array with one value per sample, or None if the order of the chunks
+          does not agree with the time stamps.
+    """
+    if not stream.chunk_positions:
+        return None
+    counts = np.repeat(*zip(*stream.chunk_positions))
+    if len(counts) != len(stream.time_stamps):
+        return None
+    # the order says nothing if the samples are not between the clock offsets
+    if np.all((counts == 0) | (counts == len(stream.clock_times))):
+        return None
+    for first, last in segments:
+        # samples which cannot belong to another segment
+        lower = first + 1 if first else 0
+        upper = last if last < len(stream.clock_times) - 1 else last + 1
+        start = np.searchsorted(counts, lower, side="left")
+        stop = np.searchsorted(counts, upper, side="right")
+        time_stamps = stream.time_stamps[start:stop]
+        if time_stamps.size and (
+            time_stamps.min() < stream.clock_times[first] - tolerance
+            or time_stamps.max() > stream.clock_times[last] + tolerance
+            or np.any(np.diff(time_stamps) < -tolerance)
+        ):
+            return None
+    return counts
+
+
 def _clock_sync(
     streams,
     handle_clock_resets=True,
@@ -881,16 +929,27 @@ def _clock_sync(
                 # Assumes time-stamps are monotonically increasing in each segment
                 ts_start = 0
                 clock_ranges = [(clock_times[i], clock_times[j]) for i, j in ranges]
+                counts = _offsets_before_samples(stream, ranges)
                 for k, (coef_i, range_i) in enumerate(zip(coef, ranges)):
                     stop = range_i[1] + 1
                     if stop < len(clock_times) and (
                         clock_times[stop] < clock_times[range_i[1]]
                     ):
-                        ts_stop = ts_start + _find_clock_restart(
-                            stream.time_stamps[ts_start:],
+                        # the restart lies between these two samples
+                        earliest, latest = ts_start, len(stream.time_stamps)
+                        if counts is not None:
+                            earliest = max(ts_start, np.searchsorted(counts, stop))
+                            latest = max(
+                                earliest, np.searchsorted(counts, stop, side="right")
+                            )
+                        # include one more sample on both sides to find a drop there
+                        first = max(ts_start, earliest - 1)
+                        ts_stop = first + _find_clock_restart(
+                            stream.time_stamps[first : latest + 1],
                             clock_ranges[k],
                             clock_ranges[k + 1],
                         )
+                        ts_stop = int(min(max(ts_stop, earliest), latest))
                     elif stop < len(clock_times):
                         # Break at the first time-stamp that is closer to the next
                         # clock-time than the end of the current clock segment

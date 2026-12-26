@@ -1157,6 +1157,15 @@ def _read_chunks(f):
             chunk["nbytes"] = _read_varlen_int(f)
         except EOFError:
             return
+        except RuntimeError as e:
+            # the file is damaged here, so continue at the next boundary like load_xdf
+            logger.error(
+                f"found likely XDF file corruption ({e}), scanning forward to next "
+                "boundary chunk."
+            )
+            if not _scan_forward(f):
+                return
+            continue
         tag = f.read(2)
         if len(tag) < 2:  # the file ends inside the chunk tag
             return

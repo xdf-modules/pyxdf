@@ -516,7 +516,7 @@ def open_xdf(file):
 
 def _read_chunk3(f, s, chunklen):
     # read [NumSampleBytes], [NumSamples]
-    nsamples = _read_varlen_int(f)
+    nsamples, count_size = _read_varlen_int(f, return_size=True)
     if s.fmt == "string":
         # allocate space
         stamps = np.zeros((nsamples,))
@@ -538,10 +538,8 @@ def _read_chunk3(f, s, chunklen):
                     raise EOFError("unexpected end of file in samples chunk")
                 values[k][ch] = raw.decode(errors="replace")
     else:
-        # number of bytes left in the chunk after [Tag] (2 bytes), [StreamId] (4
-        # bytes), [NumSampleBytes] (1 byte), and [NumSamples] (as many bytes as
-        # _read_varlen_int just read into _read_varlen_int_buf)
-        nbytes = chunklen - 7 - _read_varlen_int_buf[0]
+        # Subtract [Tag] (2 bytes), [StreamId] (4 bytes) and the encoded sample count.
+        nbytes = chunklen - 6 - count_size
         # each sample has a 1-byte flag, an optional 8-byte time stamp, and its values
         if nsamples * (1 + s.samplebytes) <= nbytes <= nsamples * (9 + s.samplebytes):
             buf = f.read(nbytes)
@@ -636,21 +634,22 @@ def _read_numeric_samples(f, nsamples, s):
     return stamps, values
 
 
-_read_varlen_int_buf = bytearray(1)
 _unpack_timestamp = struct.Struct("<d").unpack_from
 
 
-def _read_varlen_int(f):
-    """Read a variable-length integer."""
-    if not f.readinto(_read_varlen_int_buf):
+def _read_varlen_int(f, *, return_size=False):
+    """Read an integer and optionally its encoded size, including the length byte."""
+    prefix = f.read(1)
+    if not prefix:
         raise EOFError()
-    nbytes = _read_varlen_int_buf[0]
+    nbytes = prefix[0]
     if nbytes not in (1, 4, 8):
         raise RuntimeError("invalid variable-length integer encountered.")
     value = f.read(nbytes)
     if len(value) < nbytes:  # the file ends inside the length
         raise EOFError("unexpected end of file in variable-length integer")
-    return int.from_bytes(value, "little")
+    result = int.from_bytes(value, "little")
+    return (result, nbytes + 1) if return_size else result
 
 
 def _xml2dict(t):

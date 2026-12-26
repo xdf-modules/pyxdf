@@ -9,6 +9,7 @@ from pyxdf import load_xdf, resolve_streams
 from pyxdf.pyxdf import (
     StreamData,
     _parse_numeric_samples,
+    _read_varlen_int,
     _robust_fit,
     _scan_forward,
 )
@@ -131,6 +132,30 @@ def test_on_chunk_result_is_used_for_every_chunk():
     )
     assert calls == [1] * len(chunks)
     np.testing.assert_array_equal(streams[0]["time_series"], data * 2)
+    np.testing.assert_array_equal(streams[0]["time_stamps"], stamps)
+
+
+def test_interleaved_reads():
+    """A second reader cannot overwrite the first reader's length prefix."""
+    data, stamps, chunks = _make_stream(nsamples=10)
+    raw = io.BytesIO(_make_file("float32", data.shape[1], chunks))
+
+    class InterleavedReader(io.RawIOBase):
+        def readinto(self, buf):
+            n = raw.readinto(buf)
+            if n == 1:
+                # Simulate another file reading a four-byte length before we return.
+                _read_varlen_int(io.BytesIO(_varlen(256)))
+            return n
+
+        def tell(self):
+            return raw.tell()
+
+    streams, _ = load_xdf(
+        InterleavedReader(), synchronize_clocks=False, dejitter_timestamps=False
+    )
+    assert len(streams) == 1
+    np.testing.assert_array_equal(streams[0]["time_series"], data)
     np.testing.assert_array_equal(streams[0]["time_stamps"], stamps)
 
 

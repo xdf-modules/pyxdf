@@ -1,3 +1,4 @@
+import gzip
 import io
 
 import pytest
@@ -10,6 +11,14 @@ import pyxdf.pyxdf
 def test_load_xdf_present():
     """Check that pyxdf has the all important load_xdf."""
     assert hasattr(pyxdf, "load_xdf")
+
+
+@pytest.mark.parametrize("name", ["test.xdf.gz", "test_v1.2.xdf.gz"])
+def test_open_gzip_file_with_dots_in_name(tmp_path, name):
+    path = tmp_path / name
+    path.write_bytes(gzip.compress(b"XDF:data"))
+    with pyxdf.pyxdf.open_xdf(path) as f:
+        assert f.read() == b"data"
 
 
 def test_read_varlen_int():

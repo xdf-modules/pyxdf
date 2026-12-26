@@ -15,6 +15,7 @@
 - Open `.xdf.gz` files whose name contains further dots, such as `test_v1.2.xdf.gz`, which raised `OSError: Invalid XDF file` ([#194](https://github.com/xdf-modules/pyxdf/pull/194) by [Mark Colley](https://github.com/M-Colley))
 - Fix `TypeError` in `playback_lsl` for streams with an empty `type`, `acquisition`, `channels` or `channel` element in their header ([#195](https://github.com/xdf-modules/pyxdf/pull/195) by [Mark Colley](https://github.com/M-Colley))
 - Return the empty `time_series` of a numeric stream without any samples chunk with the dtype of its `channel_format` instead of `float64` ([#196](https://github.com/xdf-modules/pyxdf/pull/196) by [Mark Colley](https://github.com/M-Colley))
+- Load streams without a `name`, which raised `IndexError` or `TypeError`, and let `print_metadata` print streams without a `name`, `type` or `uid` ([#203](https://github.com/xdf-modules/pyxdf/pull/203) by [Mark Colley](https://github.com/M-Colley))
 - Exclude segments with zero or negative duration when calculating the effective sampling rate, keeping their samples and timestamps ([#197](https://github.com/xdf-modules/pyxdf/pull/197) by [Aidan Meier](https://github.com/ajmeier2))
 - Prevent concurrent reads of separate XDF files from overwriting each other's length prefixes, which could make `load_xdf` and `resolve_streams` skip streams or raise an error ([#198](https://github.com/xdf-modules/pyxdf/pull/198) by [Aidan Meier](https://github.com/ajmeier2))
 

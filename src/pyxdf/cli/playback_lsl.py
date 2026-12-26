@@ -127,13 +127,16 @@ class LSLPlaybackClock:
 
     def sleep(self, duration: float | None = None) -> None:
         if duration is None:
-            if self._max_srate <= 0:
+            if not self._max_srate:
                 duration = 0.005
             else:
                 # Check to see if the current time is not already beyond the expected
                 # time of the next iteration.
                 step_time = 1 / self._max_srate
-                now_read_s = self.rate * (pylsl.local_clock() - self._wall_start)
+                overrun = self._n_loop * self._boundary
+                now_read_s = (
+                    self.rate * (pylsl.local_clock() - self._wall_start) - overrun
+                )
                 next_read_s = self._file_read_s + step_time
                 duration = max(next_read_s - now_read_s, 0)
         time.sleep(duration / self.rate)

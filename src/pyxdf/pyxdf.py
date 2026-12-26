@@ -123,6 +123,7 @@ def load_xdf(
     clock_reset_threshold_offset_stds=10,
     winsor_threshold=0.0001,
     verbose=None,
+    sort_irregular=False,
 ):
     """Import an XDF file.
 
@@ -162,6 +163,9 @@ def load_xdf(
 
         dejitter_timestamps : Whether to perform jitter removal for regularly sampled
           streams. (default: true)
+
+        sort_irregular : Whether to sort samples of irregularly sampled streams
+          (``nominal_srate == 0``) by their time stamps. (default: False)
 
         on_chunk : Function that is called for each chunk of data as it is being
           retrieved from the file; the function is allowed to modify the data (for
@@ -466,6 +470,10 @@ def load_xdf(
             # initialize segment list in case jitter_removal was not selected
             if len(stream.time_stamps) > 0:
                 stream.segments.append((0, len(stream.time_stamps) - 1))  # inclusive
+
+    if sort_irregular:
+        logger.info("  sorting irregular streams...")
+        _sort_irregular(temp)
 
     for k, stream in streams.items():
         tmp = temp[k]
@@ -884,6 +892,21 @@ def _clock_sync(
                             coef_i[0] + coef_i[1] * stream.time_stamps[ts_slice]
                         )
     return streams
+
+
+def _sort_irregular(streams):
+    """Sort samples in irregular-rate streams by their time stamps."""
+    for stream in streams.values():
+        if stream.srate != 0 or len(stream.time_stamps) <= 1:
+            continue
+        if np.all(stream.time_stamps[:-1] <= stream.time_stamps[1:]):
+            continue
+        order = np.argsort(stream.time_stamps, kind="stable")
+        stream.time_stamps = stream.time_stamps[order]
+        if stream.fmt == "string":
+            stream.time_series = [stream.time_series[i] for i in order]
+        else:
+            stream.time_series = stream.time_series[order]
 
 
 def _detect_breaks(stream, threshold_seconds=1.0, threshold_samples=500):

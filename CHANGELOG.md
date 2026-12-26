@@ -8,9 +8,14 @@
 ### Fixed
 - Find the next boundary chunk after file corruption even if its signature spans two of the 1 MiB blocks read while scanning, which skipped the data up to a later boundary chunk or the end of the file ([#190](https://github.com/xdf-modules/pyxdf/pull/190) by [Ranjan Sharma](https://github.com/Konseptt))
 - Propagate exceptions raised in the `on_chunk` callback of `load_xdf` instead of logging them as XDF file corruption and skipping all chunks up to the next boundary chunk ([#188](https://github.com/xdf-modules/pyxdf/pull/188) by [Mark Colley](https://github.com/M-Colley))
-- Exclude segments with zero or negative duration when calculating the effective sampling rate, keeping their samples and timestamps ([#197](https://github.com/xdf-modules/pyxdf/pull/197) by [ajmeier2](https://github.com/ajmeier2))
 - Keep the data read so far when a file ends inside a chunk tag or a ClockOffset chunk, which raised `struct.error` in `load_xdf`, and let `resolve_streams` list the streams of such a file ([#189](https://github.com/xdf-modules/pyxdf/pull/189) by [Mark Colley](https://github.com/M-Colley))
 - Drop a string samples chunk that is cut off at the end of the file instead of returning its last value truncated ([#191](https://github.com/xdf-modules/pyxdf/pull/191) by [Ranjan Sharma](https://github.com/Konseptt))
+- Fix `match_streaminfos` with `case_sensitive=False` raising an `AttributeError` for numbers and for fields that are missing in a stream ([#192](https://github.com/xdf-modules/pyxdf/pull/192) by [Ranjan Sharma](https://github.com/Konseptt))
+- Play all samples of each stream in `playback_lsl`, where streams with the same name skipped each other's samples and `--loop` cut off streams that start later than the first one and left them out of all later passes ([#193](https://github.com/xdf-modules/pyxdf/pull/193) by [Mark Colley](https://github.com/M-Colley))
+- Open `.xdf.gz` files whose name contains further dots, such as `test_v1.2.xdf.gz`, which raised `OSError: Invalid XDF file` ([#194](https://github.com/xdf-modules/pyxdf/pull/194) by [Mark Colley](https://github.com/M-Colley))
+- Fix `TypeError` in `playback_lsl` for streams with an empty `type`, `acquisition`, `channels` or `channel` element in their header ([#195](https://github.com/xdf-modules/pyxdf/pull/195) by [Mark Colley](https://github.com/M-Colley))
+- Return the empty `time_series` of a numeric stream without any samples chunk with the dtype of its `channel_format` instead of `float64` ([#196](https://github.com/xdf-modules/pyxdf/pull/196) by [Mark Colley](https://github.com/M-Colley))
+- Exclude segments with zero or negative duration when calculating the effective sampling rate, keeping their samples and timestamps ([#197](https://github.com/xdf-modules/pyxdf/pull/197) by [Aidan Meier](https://github.com/ajmeier2))
 
 ## [1.18.0] - 2026-10-28
 ### Changed

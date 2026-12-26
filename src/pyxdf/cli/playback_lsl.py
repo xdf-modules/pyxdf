@@ -12,7 +12,7 @@ import pyxdf
 def _create_info_from_xdf_stream_header(header):
     new_info = pylsl.StreamInfo(
         name=header["name"][0],
-        type=header["type"][0],
+        type=header["type"][0] or "",
         channel_count=int(header["channel_count"][0]),
         nominal_srate=float(header["nominal_srate"][0]),
         channel_format=header["channel_format"][0],
@@ -23,18 +23,18 @@ def _create_info_from_xdf_stream_header(header):
         _desc = header["desc"][0]
         # https://github.com/sccn/xdf/wiki/EEG-Meta-Data
         if "acquisition" in _desc:
-            _acq = _desc["acquisition"][0]
+            _acq = _desc["acquisition"][0] or {}
             acq = desc.append_child("acquisition")
             for k in ["manufacturer", "model", "precision", "compensated_lag"]:
                 if k in _acq and _acq[k][0] is not None:
                     acq.append_child_value(k, str(_acq[k][0]))
         if "channels" in _desc:
-            _chans = _desc["channels"][0]
+            _chans = _desc["channels"][0] or {}
             chans = desc.append_child("channels")
-            for _ch in _chans["channel"]:
+            for _ch in _chans.get("channel", []):
                 ch = chans.append_child("channel")
                 for k in ["label", "unit", "type", "scaling_factor"]:
-                    if k in _ch and _ch[k][0] is not None:
+                    if _ch and k in _ch and _ch[k][0] is not None:
                         ch.append_child_value(k, str(_ch[k][0]))
                 # loc = ch.append_child("location")
                 # for dim_ix, dim in enumerate(["X", "Y", "Z"]):
@@ -148,18 +148,23 @@ def main(
     streams, _ = pyxdf.load_xdf(fname)
 
     # First iterate over all streams to calculate some globals.
-    xdf_t0 = np.inf
+    xdf_t0 = min(
+        (s["time_stamps"][0] for s in streams if len(s["time_stamps"]) > 0),
+        default=np.inf,
+    )
     wrap_dur = 0
     max_rate = 0
     for strm in streams:
         tvec = strm["time_stamps"]
         srate = float(strm["info"]["nominal_srate"][0])
         if len(tvec) > 0:
-            xdf_t0 = min(xdf_t0, tvec[0])
-            wrap_dur = max(wrap_dur, tvec[-1] - tvec[0])
+            wrap_dur = max(wrap_dur, tvec[-1] - xdf_t0)
             if srate != pylsl.IRREGULAR_RATE:
                 max_rate = max(max_rate, srate)
-                wrap_dur = max(wrap_dur, tvec[-1] - tvec[0] + 1 / srate)
+                wrap_dur = max(wrap_dur, tvec[-1] - xdf_t0 + 1 / srate)
+    if wrap_dur > 0:
+        # Samples on the loop boundary are not played, so it lies after the last one.
+        wrap_dur = np.nextafter(wrap_dur, np.inf)
 
     # Create list of Streamer objects
     streamers: list[Streamer] = []
@@ -183,7 +188,7 @@ def main(
         loop_time=wrap_dur if loop else 0.0,
         max_sample_rate=max_rate,
     )
-    read_heads = {_.name: 0 for _ in streamers}
+    read_heads = {_.stream_ix: 0 for _ in streamers}
     # A flag to indicate we can push samples.
     b_push = not wait_for_consumer
     try:
@@ -202,7 +207,7 @@ def main(
             timer.update()
             t_start, t_stop = timer.step_range
             for streamer in streamers:
-                start_idx = read_heads[streamer.name] if t_start > 0 else 0
+                start_idx = read_heads[streamer.stream_ix] if t_start > 0 else 0
                 stop_idx = int(np.searchsorted(streamer.tvec, t_stop))
                 if stop_idx > start_idx:
                     if streamer.srate > 0:
@@ -218,7 +223,8 @@ def main(
                                 sample,
                                 timestamp=timer.t0 + float(streamer.tvec[dat_idx]),
                             )
-                    read_heads[streamer.name] = stop_idx
+                # Also without new samples, because each pass starts at the first sample.
+                read_heads[streamer.stream_ix] = stop_idx
 
             if not loop and all(t_stop >= streamer.tvec[-1] for streamer in streamers):
                 print("Playback finished.")

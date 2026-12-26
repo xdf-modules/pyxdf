@@ -264,6 +264,8 @@ def load_xdf(
     temp = {}
     # XML content of the file header chunk
     fileheader = None
+    # IDs of streams whose header cannot be read
+    damaged = set()
 
     with open_xdf(filename) as f:
         # for each chunk
@@ -303,6 +305,13 @@ def load_xdf(
                 )
                 break
             tag = struct.unpack("<H", tag_bytes)[0]
+            if chunklen < _min_chunk_length(tag):
+                logger.error(
+                    f"found likely XDF file corruption (chunk length {chunklen} is too "
+                    "short), scanning forward to next boundary chunk."
+                )
+                _scan_forward(f)
+                continue
             # only query the position and format the message when it is logged,
             # because this runs once per chunk
             log_str = " Read tag: %d at %d bytes, length=%d"
@@ -338,30 +347,57 @@ def load_xdf(
                 and StreamId not in select_streams
                 and not (tag == 2 and query is not None)  # header decides selection
             ):
-                f.read(chunklen - 2 - 4)  # skip remaining chunk contents
+                _skip(f, chunklen - 2 - 4)  # skip remaining chunk contents
+                continue
+
+            if tag in [3, 4, 6] and StreamId not in streams:
+                if StreamId not in damaged:
+                    logger.error(
+                        "found likely XDF file corruption (chunk of unknown stream "
+                        f"{StreamId})."
+                    )
+                    if tag == 3:  # the stream ID or the chunk length may be wrong
+                        _scan_forward(f)
+                        continue
+                _skip(f, chunklen - 2 - 4)
                 continue
 
             # read the chunk's [Content]...
             if tag == 1:
                 # read [FileHeader] chunk
-                xml_string = f.read(chunklen - 2)
-                fileheader = _xml2dict(fromstring(xml_string))
+                xml_string = _read(f, chunklen - 2)
+                try:
+                    fileheader = _xml2dict(fromstring(xml_string))
+                except ParseError as e:
+                    logger.error(
+                        f"found likely XDF file corruption ({e}), ignoring corrupted "
+                        "FileHeader."
+                    )
             elif tag == 2:
                 # read [StreamHeader] chunk...
                 # read [Content]
-                xml_string = f.read(chunklen - 6)
+                xml_string = _read(f, chunklen - 6)
                 decoded_string = xml_string.decode("utf-8", "replace")
-                xml = fromstring(decoded_string)
-                if query is not None:
+                try:
+                    xml = fromstring(decoded_string)
                     info = _streaminfo(StreamId, _parse_streamheader(xml))
+                    hdr = _xml2dict(xml)
+                    # initialize per-stream temp data
+                    data = StreamData(hdr)
+                except (ParseError, KeyError, IndexError, TypeError, ValueError) as e:
+                    logger.error(
+                        f"found likely XDF file corruption ({e!r}), ignoring stream "
+                        f"{StreamId} with corrupted StreamHeader."
+                    )
+                    damaged.add(StreamId)
+                    continue
+                if query is not None:
                     if not match_streaminfos([info], query):
                         continue
                     select_streams.add(StreamId)
-                hdr = _xml2dict(xml)
                 streams[StreamId] = hdr
-                logger.debug("  found stream %s", xml.findtext("name"))  # optional
-                # initialize per-stream temp data
-                temp[StreamId] = StreamData(hdr)
+                logger.debug("  found stream %s", info["name"])  # optional
+                temp[StreamId] = data
             elif tag == 3:
                 # read [Samples] chunk...
                 # noinspection PyBroadException
@@ -388,7 +424,7 @@ def load_xdf(
                     temp[StreamId].time_stamps.append(stamps)
             elif tag == 6:
                 # read [StreamFooter] chunk
-                xml_string = f.read(chunklen - 6)
+                xml_string = _read(f, chunklen - 6)
                 try:
                     streams[StreamId]["footer"] = _xml2dict(fromstring(xml_string))
                 except ParseError as e:
@@ -412,7 +448,7 @@ def load_xdf(
                     temp[StreamId].clock_values.append(clock_value)
             else:
                 # skip other chunk types (Boundary, ...)
-                f.read(chunklen - 2)
+                _skip(f, chunklen - 2)
 
     if query is not None and not streams:
         raise ValueError("No matching streams found.")
@@ -515,29 +551,60 @@ def open_xdf(file):
     return f
 
 
+def _min_chunk_length(tag):
+    """Return the length of the tag and the stream ID of a chunk."""
+    return 6 if tag in [2, 3, 4, 6] else 2
+
+
+def _read(f, n):
+    """Read n bytes, or less if the file ends.
+
+    A corrupted chunk length can be huge, so do not request all bytes at once.
+    """
+    blocks = []
+    while n > 0:
+        block = f.read(min(n, 2**20))
+        if not block:
+            break
+        blocks.append(block)
+        n -= len(block)
+    return b"".join(blocks)
+
+
+def _skip(f, n):
+    """Skip n bytes, or less if the file ends."""
+    while n > 0:
+        skipped = len(f.read(min(n, 2**20)))
+        if not skipped:
+            break
+        n -= skipped
+
+
 def _read_chunk3(f, s, chunklen):
     # read [NumSampleBytes], [NumSamples]
     nsamples, count_size = _read_varlen_int(f, return_size=True)
     if s.fmt == "string":
-        # allocate space
-        stamps = np.zeros((nsamples,))
-        # read a sample comprised of strings
-        values = [[None] * s.nchns for _ in range(nsamples)]
+        # do not allocate space in advance because the number of samples can be wrong
+        stamps = []
+        values = []
         # for each sample...
-        for k in range(nsamples):
+        for _ in range(nsamples):
             # read or deduce time stamp
             if f.read(1) != b"\x00":
-                stamps[k] = struct.unpack("<d", f.read(8))[0]
+                stamps.append(struct.unpack("<d", f.read(8))[0])
             else:
-                stamps[k] = s.last_timestamp + s.tdiff
-            s.last_timestamp = stamps[k]
+                stamps.append(s.last_timestamp + s.tdiff)
+            s.last_timestamp = stamps[-1]
             # read the values
-            for ch in range(s.nchns):
+            sample = []
+            for _ in range(s.nchns):
                 nbytes = _read_varlen_int(f)
                 raw = f.read(nbytes)
                 if len(raw) < nbytes:
                     raise EOFError("unexpected end of file in samples chunk")
-                values[k][ch] = raw.decode(errors="replace")
+                sample.append(raw.decode(errors="replace"))
+            values.append(sample)
+        stamps = np.array(stamps, dtype=np.float64)
     else:
         # Subtract [Tag] (2 bytes), [StreamId] (4 bytes) and the encoded sample count.
         nbytes = chunklen - 6 - count_size
@@ -1155,7 +1222,13 @@ def parse_chunks(chunks):
     streams = []
     for chunk in chunks:
         if chunk["tag"] == 2:  # stream header chunk
-            streams.append(_streaminfo(chunk["stream_id"], chunk))
+            try:
+                streams.append(_streaminfo(chunk["stream_id"], chunk))
+            except (KeyError, TypeError, ValueError) as e:
+                logger.error(
+                    f"found likely XDF file corruption ({e!r}), ignoring stream "
+                    f"{chunk['stream_id']} with corrupted StreamHeader."
+                )
     return streams
 
 
@@ -1208,6 +1281,14 @@ def _read_chunks(f):
         if len(tag) < 2:  # the file ends inside the chunk tag
             return
         chunk["tag"] = struct.unpack("<H", tag)[0]
+        if chunk["nbytes"] < _min_chunk_length(chunk["tag"]):
+            logger.error(
+                f"found likely XDF file corruption (chunk length {chunk['nbytes']} is "
+                "too short), scanning forward to next boundary chunk."
+            )
+            if not _scan_forward(f):
+                return
+            continue
         if chunk["tag"] in [2, 3, 4, 6]:
             stream_id = f.read(4)
             if len(stream_id) < 4:  # the file ends inside the stream id
@@ -1215,13 +1296,26 @@ def _read_chunks(f):
             chunk["stream_id"] = struct.unpack("<I", stream_id)[0]
             if chunk["tag"] == 2:  # parse StreamHeader chunk
                 # if you edit, check for consistency with parsing in load_xdf
-                msg = f.read(chunk["nbytes"] - 6).decode("utf-8", "replace")
-                xml = fromstring(msg)
+                msg = _read(f, chunk["nbytes"] - 6).decode("utf-8", "replace")
+                try:
+                    xml = fromstring(msg)
+                except ParseError as e:
+                    logger.error(
+                        f"found likely XDF file corruption ({e}), ignoring stream "
+                        f"{chunk['stream_id']} with corrupted StreamHeader."
+                    )
+                    continue
                 chunk = {**chunk, **_parse_streamheader(xml)}
-            else:  # skip remaining chunk contents
-                f.seek(chunk["nbytes"] - 6, 1)
+                remaining = 0
+            else:
+                remaining = chunk["nbytes"] - 6
         else:
-            f.seek(chunk["nbytes"] - 2, 1)  # skip remaining chunk contents
+            remaining = chunk["nbytes"] - 2
+        try:
+            f.seek(remaining, 1)  # skip remaining chunk contents
+        except (OSError, OverflowError, ValueError):  # the length can be too large
+            logger.error("found likely XDF file corruption, reached end of file.")
+            return
         yield chunk
 
 

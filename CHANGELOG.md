@@ -22,6 +22,8 @@
 - Load streams without a `name`, which raised `IndexError` or `TypeError`, and let `print_metadata` print streams without a `name`, `type` or `uid` ([#203](https://github.com/xdf-modules/pyxdf/pull/203) by [Mark Colley](https://github.com/M-Colley))
 - Exclude segments with zero or negative duration when calculating the effective sampling rate, keeping their samples and timestamps ([#197](https://github.com/xdf-modules/pyxdf/pull/197) by [Aidan Meier](https://github.com/ajmeier2))
 - Prevent concurrent reads of separate XDF files from overwriting each other's length prefixes, which could make `load_xdf` and `resolve_streams` skip streams or raise an error ([#198](https://github.com/xdf-modules/pyxdf/pull/198) by [Aidan Meier](https://github.com/ajmeier2))
+- Play streams without a `name` or `type` header element in `playback_lsl`, which raised `IndexError` or `RuntimeError`; streams without a name are called `untitled` ([#204](https://github.com/xdf-modules/pyxdf/pull/204) by [Clemens Brunner](https://github.com/cbrnr))
+- Do not raise or hang in `load_xdf` and `resolve_streams` for further kinds of damaged files, such as broken or invalid stream headers and wrong chunk lengths or sample counts; a stream with a damaged header is skipped ([#205](https://github.com/xdf-modules/pyxdf/pull/205) by [Clemens Brunner](https://github.com/cbrnr))
 - Speed up clock synchronization for large clock offsets, where rounding errors prevented the robust fit from stopping before its maximum number of iterations ([#206](https://github.com/xdf-modules/pyxdf/pull/206) by [Clemens Brunner](https://github.com/cbrnr))
 
 ## [1.18.0] - 2026-10-28

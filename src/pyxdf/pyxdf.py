@@ -782,6 +782,34 @@ def _detect_clock_resets(
     return segments
 
 
+def _find_clock_restart(time_stamps, current, following):
+    """Find the first time stamp after a clock restarted at a lower value.
+
+    The time stamps of the current segment can also be close to the start of the
+    following segment, for example if a recording is started soon after the computer.
+
+    Args:
+        time_stamps : 1D array of time stamps, starting in the current segment.
+        current : tuple of the first and last clock time of the current segment.
+        following : tuple of the first and last clock time of the following segment.
+
+    Returns:
+        index : index of the first time stamp of the following segment, or the number
+          of time stamps if they all belong to the current segment.
+    """
+
+    def distance(segment):
+        return np.abs(time_stamps - np.clip(time_stamps, *segment))
+
+    # Time stamps drop together with the clock
+    drop = (current[1] - following[0]) / 2
+    index = np.flatnonzero(np.diff(time_stamps) < -drop) + 1
+    if index.size == 0:
+        # There is no such drop if one of the segments contains no (or few) samples
+        index = np.flatnonzero(distance(following) < distance(current))
+    return index[0].item() if index.size else len(time_stamps)
+
+
 def _clock_sync(
     streams,
     handle_clock_resets=True,
@@ -850,11 +878,20 @@ def _clock_sync(
                     (0, len(stream.time_stamps) - 1)  # inclusive
                 )
             else:
-                # Assumes time-stamps are monotonically increasing
+                # Assumes time-stamps are monotonically increasing in each segment
                 ts_start = 0
-                for coef_i, range_i in zip(coef, ranges):
+                clock_ranges = [(clock_times[i], clock_times[j]) for i, j in ranges]
+                for k, (coef_i, range_i) in enumerate(zip(coef, ranges)):
                     stop = range_i[1] + 1
-                    if stop < len(clock_times):
+                    if stop < len(clock_times) and (
+                        clock_times[stop] < clock_times[range_i[1]]
+                    ):
+                        ts_stop = ts_start + _find_clock_restart(
+                            stream.time_stamps[ts_start:],
+                            clock_ranges[k],
+                            clock_ranges[k + 1],
+                        )
+                    elif stop < len(clock_times):
                         # Break at the first time-stamp that is closer to the next
                         # clock-time than the end of the current clock segment
                         current_end_t = clock_times[range_i[1]]

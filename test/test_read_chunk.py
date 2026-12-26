@@ -323,7 +323,7 @@ def _robust_fit_reference(A, y, rho=1, iters=1000):
 @pytest.mark.parametrize("n", [2, 20, 500])
 @pytest.mark.parametrize("rho", [0.5, 1, 2])
 def test_robust_fit_matches_reference(n, rho):
-    """The simplified ADMM iteration gives the same result as the original one."""
+    """The solution is the same as the one of the original ADMM solver."""
     rng = np.random.default_rng(n)
     winsor_threshold = 1e-4
     t = np.sort(rng.uniform(1e4, 1e4 + 5 * n, n))
@@ -332,7 +332,24 @@ def test_robust_fit_matches_reference(n, rho):
     A = np.column_stack([np.ones(n), t / winsor_threshold])
     y = v / winsor_threshold
     np.testing.assert_allclose(
-        _robust_fit(A, y, rho=rho), _robust_fit_reference(A, y, rho=rho), rtol=1e-9
+        _robust_fit(A, y), _robust_fit_reference(A, y, rho=rho), rtol=1e-9
+    )
+
+
+@pytest.mark.parametrize("outlier", [-771221.25, -2, 0.5, 20])
+@pytest.mark.parametrize("n", [12, 60])
+def test_robust_fit_large_outliers(n, outlier):
+    """The size of outliers does not affect the fit."""
+    rng = np.random.default_rng(n)
+    winsor_threshold = 1e-4
+    t = 1000 + 5.0 * np.arange(n)
+    offsets = 0.5 + 1e-5 * t
+    v = offsets + rng.normal(0, 1e-5, n)
+    v[n // 4] += outlier
+    A = np.column_stack([np.ones(n), t / winsor_threshold])
+    x = _robust_fit(A, v / winsor_threshold)
+    np.testing.assert_allclose(
+        np.dot(A, x) * winsor_threshold, offsets, rtol=0, atol=1e-4
     )
 
 

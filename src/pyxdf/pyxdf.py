@@ -359,7 +359,7 @@ def load_xdf(
                     select_streams.add(StreamId)
                 hdr = _xml2dict(xml)
                 streams[StreamId] = hdr
-                logger.debug("  found stream " + hdr["info"]["name"][0])
+                logger.debug("  found stream %s", xml.findtext("name"))  # optional
                 # initialize per-stream temp data
                 temp[StreamId] = StreamData(hdr)
             elif tag == 3:

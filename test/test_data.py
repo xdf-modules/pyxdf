@@ -359,8 +359,11 @@ def test_clock_resets_file(synchronize_clocks, dejitter_timestamps):
         assert streams[i]["info"]["effective_srate"] == pytest.approx(92.934, abs=1e-3)
         assert streams[i]["info"]["segments"] == [(0, 12875), (12876, 27814)]
     else:
-        # Effective srate will be incorrect.
-        assert streams[i]["info"]["effective_srate"] != pytest.approx(92.934, abs=1e-3)
+        # Without clock synchronization the last raw timestamp precedes the first.
+        expected_rate = 48.541 if synchronize_clocks else 0
+        assert streams[i]["info"]["effective_srate"] == pytest.approx(
+            expected_rate, abs=1e-3
+        )
         assert streams[i]["info"]["segments"] == [(0, 27814)]
 
     assert streams[i]["info"]["clock_segments"] == (

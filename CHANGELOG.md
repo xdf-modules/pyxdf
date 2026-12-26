@@ -12,6 +12,7 @@
 - Drop a string samples chunk that is cut off at the end of the file instead of returning its last value truncated ([#191](https://github.com/xdf-modules/pyxdf/pull/191) by [Ranjan Sharma](https://github.com/Konseptt))
 - Fix `match_streaminfos` with `case_sensitive=False` raising an `AttributeError` for numbers and for fields that are missing in a stream ([#192](https://github.com/xdf-modules/pyxdf/pull/192) by [Ranjan Sharma](https://github.com/Konseptt))
 - Play all samples of each stream in `playback_lsl`, where streams with the same name skipped each other's samples and `--loop` cut off streams that start later than the first one and left them out of all later passes ([#193](https://github.com/xdf-modules/pyxdf/pull/193) by [Mark Colley](https://github.com/M-Colley))
+- Open `.xdf.gz` files whose name contains further dots, such as `test_v1.2.xdf.gz`, which raised `OSError: Invalid XDF file` ([#194](https://github.com/xdf-modules/pyxdf/pull/194) by [Mark Colley](https://github.com/M-Colley))
 
 ## [1.18.0] - 2026-10-28
 ### Changed

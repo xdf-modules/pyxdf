@@ -505,7 +505,7 @@ def open_xdf(file):
         if not filename.resolve().exists():
             raise FileNotFoundError(f"file {filename} does not exist.")
 
-        if filename.suffix == ".xdfz" or filename.suffixes == [".xdf", ".gz"]:
+        if filename.suffix == ".xdfz" or filename.suffixes[-2:] == [".xdf", ".gz"]:
             f = gzip.open(str(filename), "rb")  # noqa: SIM115 (returned open for caller)
         else:
             f = open(str(filename), "rb")  # noqa: SIM115 (returned open for caller)

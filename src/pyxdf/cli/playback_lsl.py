@@ -12,7 +12,7 @@ import pyxdf
 def _create_info_from_xdf_stream_header(header):
     new_info = pylsl.StreamInfo(
         name=header["name"][0],
-        type=header["type"][0],
+        type=header["type"][0] or "",
         channel_count=int(header["channel_count"][0]),
         nominal_srate=float(header["nominal_srate"][0]),
         channel_format=header["channel_format"][0],
@@ -23,18 +23,18 @@ def _create_info_from_xdf_stream_header(header):
         _desc = header["desc"][0]
         # https://github.com/sccn/xdf/wiki/EEG-Meta-Data
         if "acquisition" in _desc:
-            _acq = _desc["acquisition"][0]
+            _acq = _desc["acquisition"][0] or {}
             acq = desc.append_child("acquisition")
             for k in ["manufacturer", "model", "precision", "compensated_lag"]:
                 if k in _acq and _acq[k][0] is not None:
                     acq.append_child_value(k, str(_acq[k][0]))
         if "channels" in _desc:
-            _chans = _desc["channels"][0]
+            _chans = _desc["channels"][0] or {}
             chans = desc.append_child("channels")
-            for _ch in _chans["channel"]:
+            for _ch in _chans.get("channel", []):
                 ch = chans.append_child("channel")
                 for k in ["label", "unit", "type", "scaling_factor"]:
-                    if k in _ch and _ch[k][0] is not None:
+                    if _ch and k in _ch and _ch[k][0] is not None:
                         ch.append_child_value(k, str(_ch[k][0]))
                 # loc = ch.append_child("location")
                 # for dim_ix, dim in enumerate(["X", "Y", "Z"]):

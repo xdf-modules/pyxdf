@@ -59,6 +59,9 @@ dev = [
     "ruff>=0.8.2",
 ]
 
+[tool.ruff.lint]
+extend-select = ["E501"]  # line too long
+
 [tool.hatch.version]
 source = "vcs"
 

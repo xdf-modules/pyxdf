@@ -65,10 +65,11 @@ class LSLPlaybackClock:
 
         Args:
             rate: Speed of playback. 1.0 is real time.
-            loop_time: What relative time in the file to stop and loop back. 0.0 means no looping.
-            max_sample_rate: The maximum sampling rate we might want to accommodate for sample-by-sample
-                playback. This is used to determine the sleep time between iterations.
-                If None, the sleep time will be 5 msec.
+            loop_time: What relative time in the file to stop and loop back. 0.0 means
+                no looping.
+            max_sample_rate: The maximum sampling rate we might want to accommodate for
+                sample-by-sample playback. This is used to determine the sleep time
+                between iterations. If None, the sleep time will be 5 msec.
         """
         if rate != 1.0:
             print(
@@ -227,7 +228,7 @@ def main(
                                 sample,
                                 timestamp=timer.t0 + float(streamer.tvec[dat_idx]),
                             )
-                # Also without new samples, because each pass starts at the first sample.
+                # Also without new samples, as each pass starts at the first sample.
                 read_heads[streamer.stream_ix] = stop_idx
 
             if not loop and all(t_stop >= streamer.tvec[-1] for streamer in streamers):

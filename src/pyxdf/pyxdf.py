@@ -413,7 +413,7 @@ def load_xdf(
                 try:
                     nsamples, stamps, values = _read_chunk3(f, temp[StreamId], chunklen)
                     logger.debug("  reading [%d,%d]", temp[StreamId].nchns, nsamples)
-                except Exception as e:  # noqa: BLE001 (tolerate any corruption in the chunk)
+                except Exception as e:  # noqa: BLE001 (tolerate any corruption)
                     # an error occurred (perhaps a chopped-off file): emit a warning and
                     # scan forward to the next recognized chunk
                     logger.error(
@@ -565,9 +565,9 @@ def open_xdf(file):
             raise FileNotFoundError(f"file {filename} does not exist.")
 
         if filename.suffix == ".xdfz" or filename.suffixes[-2:] == [".xdf", ".gz"]:
-            f = gzip.open(str(filename), "rb")  # noqa: SIM115 (returned open for caller)
+            f = gzip.open(str(filename), "rb")  # noqa: SIM115 (returned open)
         else:
-            f = open(str(filename), "rb")  # noqa: SIM115 (returned open for caller)
+            f = open(str(filename), "rb")  # noqa: SIM115 (returned open)
     if f.read(4) != b"XDF:":  # magic bytes
         raise OSError(f"Invalid XDF file {file}")
     return f
@@ -994,7 +994,8 @@ def _clock_sync(
                     except np.linalg.LinAlgError:
                         logger.warning(
                             f"Stream {stream_id}: "
-                            f"Clock offsets {range_i} cannot be used for synchronization"
+                            f"Clock offsets {range_i} cannot be used for "
+                            "synchronization"
                         )
                         _coefs = [0, 0]
                     coef.append(_coefs)
@@ -1196,8 +1197,8 @@ def _jitter_removal(
             srate, effective_srate = stream.srate, stream.effective_srate
             if np.abs(srate - effective_srate) / srate > 0.1:
                 msg = (
-                    "Stream %d: Calculated effective sampling rate %.4f Hz is different "
-                    "from specified rate %.4f Hz."
+                    "Stream %d: Calculated effective sampling rate %.4f Hz is "
+                    "different from specified rate %.4f Hz."
                 )
                 logger.warning(msg, stream_id, effective_srate, srate)
     return streams

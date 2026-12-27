@@ -27,6 +27,7 @@
 - Do not raise or hang in `load_xdf` and `resolve_streams` for further kinds of damaged files, such as broken or invalid stream headers and wrong chunk lengths or sample counts; a stream with a damaged header is skipped ([#205](https://github.com/xdf-modules/pyxdf/pull/205) by [Clemens Brunner](https://github.com/cbrnr))
 - Speed up clock synchronization for large clock offsets, where rounding errors prevented the robust fit from stopping before its maximum number of iterations ([#206](https://github.com/xdf-modules/pyxdf/pull/206) by [Clemens Brunner](https://github.com/cbrnr))
 - Synchronize sparse streams such as markers with the correct clock offsets after a restart of the clock in more cases, by using the order of the chunks in the file ([#207](https://github.com/xdf-modules/pyxdf/pull/207) by [Clemens Brunner](https://github.com/cbrnr))
+- Play the last samples in `playback_lsl` without `--loop` when their time stamps fall exactly on a playback step boundary ([#210](https://github.com/xdf-modules/pyxdf/pull/210) by [Aidan Meier](https://github.com/ajmeier2))
 
 ## [1.18.0] - 2026-10-28
 ### Changed

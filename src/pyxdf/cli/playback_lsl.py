@@ -231,7 +231,10 @@ def main(
                 # Also without new samples, as each pass starts at the first sample.
                 read_heads[streamer.stream_ix] = stop_idx
 
-            if not loop and all(t_stop >= streamer.tvec[-1] for streamer in streamers):
+            # searchsorted excludes samples exactly at t_stop until the next step.
+            if not loop and all(
+                read_heads[s.stream_ix] == len(s.tvec) for s in streamers
+            ):
                 print("Playback finished.")
                 break
             timer.sleep()

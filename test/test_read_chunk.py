@@ -270,6 +270,30 @@ def test_resolve_streams_file_cut_in_last_clock_offset_chunk(kept, tmp_path):
     assert [info["stream_id"] for info in infos] == [1]
 
 
+def test_resolve_streams_damaged_file(tmp_path, caplog):
+    """resolve_streams finds the same streams as load_xdf after damaged data."""
+    _, _, chunks = _make_stream()
+    raw = _make_file("float32", 3, chunks)
+    boundary = _chunk(5, bytes.fromhex("43a546dccbf5410fb30ed5467383cbe4"))
+    second = _make_file("float32", 3, chunks)[len(b"XDF:") :]
+    second = second.replace(struct.pack("<HI", 2, 1), struct.pack("<HI", 2, 2))
+    second = second.replace(struct.pack("<HI", 3, 1), struct.pack("<HI", 3, 2))
+    path = tmp_path / "damaged.xdf"
+    # A crash can leave zeros at the end of a file
+    for content, expected in [
+        (raw + bytes(100), [1]),
+        (raw + bytes(100) + boundary + second, [1, 2]),
+    ]:
+        path.write_bytes(content)
+        caplog.clear()
+        with caplog.at_level(logging.ERROR, logger="pyxdf.pyxdf"):
+            infos = resolve_streams(str(path))
+        assert "corruption" in caplog.text
+        assert [info["stream_id"] for info in infos] == expected
+        streams, _ = load_xdf(str(path))
+        assert [stream["info"]["stream_id"] for stream in streams] == expected
+
+
 def test_read_numeric_samples_empty_chunk():
     """Chunks without samples are read without affecting the deduced time stamps."""
     data, stamps, chunks = _make_stream(mode="first")
@@ -323,7 +347,7 @@ def _robust_fit_reference(A, y, rho=1, iters=1000):
 @pytest.mark.parametrize("n", [2, 20, 500])
 @pytest.mark.parametrize("rho", [0.5, 1, 2])
 def test_robust_fit_matches_reference(n, rho):
-    """The simplified ADMM iteration gives the same result as the original one."""
+    """The solution is the same as the one of the original ADMM solver."""
     rng = np.random.default_rng(n)
     winsor_threshold = 1e-4
     t = np.sort(rng.uniform(1e4, 1e4 + 5 * n, n))
@@ -332,7 +356,24 @@ def test_robust_fit_matches_reference(n, rho):
     A = np.column_stack([np.ones(n), t / winsor_threshold])
     y = v / winsor_threshold
     np.testing.assert_allclose(
-        _robust_fit(A, y, rho=rho), _robust_fit_reference(A, y, rho=rho), rtol=1e-9
+        _robust_fit(A, y), _robust_fit_reference(A, y, rho=rho), rtol=1e-9
+    )
+
+
+@pytest.mark.parametrize("outlier", [-771221.25, -2, 0.5, 20])
+@pytest.mark.parametrize("n", [12, 60])
+def test_robust_fit_large_outliers(n, outlier):
+    """The size of outliers does not affect the fit."""
+    rng = np.random.default_rng(n)
+    winsor_threshold = 1e-4
+    t = 1000 + 5.0 * np.arange(n)
+    offsets = 0.5 + 1e-5 * t
+    v = offsets + rng.normal(0, 1e-5, n)
+    v[n // 4] += outlier
+    A = np.column_stack([np.ones(n), t / winsor_threshold])
+    x = _robust_fit(A, v / winsor_threshold)
+    np.testing.assert_allclose(
+        np.dot(A, x) * winsor_threshold, offsets, rtol=0, atol=1e-4
     )
 
 
@@ -461,3 +502,21 @@ def test_sort_irregular_with_clock_sync_and_reset():
         streams[0]["time_stamps"], [0.0, 2.0, 20.0, 21.0], atol=1e-12
     )
     np.testing.assert_array_equal(streams[0]["time_series"], [[2], [1], [4], [3]])
+@pytest.mark.parametrize("offset", [0, 1e6, 1.7e9])
+def test_robust_fit_converges_for_large_offsets(offset, monkeypatch):
+    """Large clock offsets do not require more iterations."""
+    rng = np.random.default_rng(0)
+    winsor_threshold = 1e-4
+    t = 1000 + 5.0 * np.arange(100)
+    v = offset + rng.normal(0, 1e-4, len(t))
+    A = np.column_stack([np.ones(len(t)), t / winsor_threshold])
+    iterations = []
+    cholesky = np.linalg.cholesky
+
+    def count(a):
+        iterations.append(1)
+        return cholesky(a)
+
+    monkeypatch.setattr(np.linalg, "cholesky", count)
+    _robust_fit(A, v / winsor_threshold)
+    assert len(iterations) < 100

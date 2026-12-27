@@ -25,6 +25,27 @@ def _stream(name, time_stamps, values, srate):
     }
 
 
+@pytest.mark.parametrize("max_sample_rate", [None, 0, 100])
+@pytest.mark.parametrize("rate", [1, 2])
+def test_clock_sleeps_in_all_loops(monkeypatch, max_sample_rate, rate):
+    now = [100.0]
+    slept = []
+
+    def sleep(duration):
+        slept.append(duration)
+        now[0] += duration + 1e-4  # the other work of an iteration
+
+    monkeypatch.setattr(playback_lsl.pylsl, "local_clock", lambda: now[0])
+    monkeypatch.setattr(playback_lsl.time, "sleep", sleep)
+    clock = playback_lsl.LSLPlaybackClock(
+        rate=rate, loop_time=1.0, max_sample_rate=max_sample_rate
+    )
+    while now[0] < 105:
+        clock.update()
+        clock.sleep()
+    assert np.mean(slept) > 0.002
+
+
 def _play(monkeypatch, streams, *, loop):
     """Run main() for 40 s of a fake clock and return the values of each outlet."""
     now = [100.0]
@@ -73,3 +94,17 @@ def test_loop_plays_marker_at_end_of_file(monkeypatch):
     markers = _stream("markers", [0, 5, 10], [1, 2, 3], 0)
     pushed = _play(monkeypatch, [markers], loop=True)
     assert pushed[0][:9] == 3 * [1, 2, 3]
+
+
+@pytest.mark.parametrize("empty", [{}, {"name": [None], "type": [None]}])
+def test_stream_info_without_optional_elements(empty):
+    header = {
+        "channel_count": ["1"],
+        "nominal_srate": ["10"],
+        "channel_format": ["int8"],
+        **empty,
+    }
+    info = playback_lsl._create_info_from_xdf_stream_header(header)
+    assert info.name() == "untitled"
+    assert info.type() == ""
+    assert info.source_id() == ""

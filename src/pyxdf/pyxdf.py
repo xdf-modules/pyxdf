@@ -55,6 +55,9 @@ class StreamData:
         self.clock_times = []
         # list of clock offset measurement values (in seconds)
         self.clock_values = []
+        # for each samples chunk, the number of clock offsets preceding it in the file
+        # and its number of samples
+        self.chunk_positions = []
         # last observed time stamp, for delta decompression
         self.last_timestamp = 0.0
         # nominal sampling interval, in seconds, for delta decompression
@@ -268,6 +271,8 @@ def load_xdf(
     temp = {}
     # XML content of the file header chunk
     fileheader = None
+    # IDs of streams whose header cannot be read
+    damaged = set()
 
     with open_xdf(filename) as f:
         # for each chunk
@@ -307,6 +312,13 @@ def load_xdf(
                 )
                 break
             tag = struct.unpack("<H", tag_bytes)[0]
+            if chunklen < _min_chunk_length(tag):
+                logger.error(
+                    f"found likely XDF file corruption (chunk length {chunklen} is too "
+                    "short), scanning forward to next boundary chunk."
+                )
+                _scan_forward(f)
+                continue
             # only query the position and format the message when it is logged,
             # because this runs once per chunk
             log_str = " Read tag: %d at %d bytes, length=%d"
@@ -342,30 +354,57 @@ def load_xdf(
                 and StreamId not in select_streams
                 and not (tag == 2 and query is not None)  # header decides selection
             ):
-                f.read(chunklen - 2 - 4)  # skip remaining chunk contents
+                _skip(f, chunklen - 2 - 4)  # skip remaining chunk contents
+                continue
+
+            if tag in [3, 4, 6] and StreamId not in streams:
+                if StreamId not in damaged:
+                    logger.error(
+                        "found likely XDF file corruption (chunk of unknown stream "
+                        f"{StreamId})."
+                    )
+                    if tag == 3:  # the stream ID or the chunk length may be wrong
+                        _scan_forward(f)
+                        continue
+                _skip(f, chunklen - 2 - 4)
                 continue
 
             # read the chunk's [Content]...
             if tag == 1:
                 # read [FileHeader] chunk
-                xml_string = f.read(chunklen - 2)
-                fileheader = _xml2dict(fromstring(xml_string))
+                xml_string = _read(f, chunklen - 2)
+                try:
+                    fileheader = _xml2dict(fromstring(xml_string))
+                except ParseError as e:
+                    logger.error(
+                        f"found likely XDF file corruption ({e}), ignoring corrupted "
+                        "FileHeader."
+                    )
             elif tag == 2:
                 # read [StreamHeader] chunk...
                 # read [Content]
-                xml_string = f.read(chunklen - 6)
+                xml_string = _read(f, chunklen - 6)
                 decoded_string = xml_string.decode("utf-8", "replace")
-                xml = fromstring(decoded_string)
-                if query is not None:
+                try:
+                    xml = fromstring(decoded_string)
                     info = _streaminfo(StreamId, _parse_streamheader(xml))
+                    hdr = _xml2dict(xml)
+                    # initialize per-stream temp data
+                    data = StreamData(hdr)
+                except (ParseError, KeyError, IndexError, TypeError, ValueError) as e:
+                    logger.error(
+                        f"found likely XDF file corruption ({e!r}), ignoring stream "
+                        f"{StreamId} with corrupted StreamHeader."
+                    )
+                    damaged.add(StreamId)
+                    continue
+                if query is not None:
                     if not match_streaminfos([info], query):
                         continue
                     select_streams.add(StreamId)
-                hdr = _xml2dict(xml)
                 streams[StreamId] = hdr
-                logger.debug("  found stream " + hdr["info"]["name"][0])
-                # initialize per-stream temp data
-                temp[StreamId] = StreamData(hdr)
+                logger.debug("  found stream %s", info["name"])  # optional
+                temp[StreamId] = data
             elif tag == 3:
                 # read [Samples] chunk...
                 # noinspection PyBroadException
@@ -390,9 +429,12 @@ def load_xdf(
                     # append to the time series...
                     temp[StreamId].time_series.append(values)
                     temp[StreamId].time_stamps.append(stamps)
+                    temp[StreamId].chunk_positions.append(
+                        (len(temp[StreamId].clock_times), len(stamps))
+                    )
             elif tag == 6:
                 # read [StreamFooter] chunk
-                xml_string = f.read(chunklen - 6)
+                xml_string = _read(f, chunklen - 6)
                 try:
                     streams[StreamId]["footer"] = _xml2dict(fromstring(xml_string))
                 except ParseError as e:
@@ -416,7 +458,7 @@ def load_xdf(
                     temp[StreamId].clock_values.append(clock_value)
             else:
                 # skip other chunk types (Boundary, ...)
-                f.read(chunklen - 2)
+                _skip(f, chunklen - 2)
 
     if query is not None and not streams:
         raise ValueError("No matching streams found.")
@@ -523,29 +565,60 @@ def open_xdf(file):
     return f
 
 
+def _min_chunk_length(tag):
+    """Return the length of the tag and the stream ID of a chunk."""
+    return 6 if tag in [2, 3, 4, 6] else 2
+
+
+def _read(f, n):
+    """Read n bytes, or less if the file ends.
+
+    A corrupted chunk length can be huge, so do not request all bytes at once.
+    """
+    blocks = []
+    while n > 0:
+        block = f.read(min(n, 2**20))
+        if not block:
+            break
+        blocks.append(block)
+        n -= len(block)
+    return b"".join(blocks)
+
+
+def _skip(f, n):
+    """Skip n bytes, or less if the file ends."""
+    while n > 0:
+        skipped = len(f.read(min(n, 2**20)))
+        if not skipped:
+            break
+        n -= skipped
+
+
 def _read_chunk3(f, s, chunklen):
     # read [NumSampleBytes], [NumSamples]
     nsamples, count_size = _read_varlen_int(f, return_size=True)
     if s.fmt == "string":
-        # allocate space
-        stamps = np.zeros((nsamples,))
-        # read a sample comprised of strings
-        values = [[None] * s.nchns for _ in range(nsamples)]
+        # do not allocate space in advance because the number of samples can be wrong
+        stamps = []
+        values = []
         # for each sample...
-        for k in range(nsamples):
+        for _ in range(nsamples):
             # read or deduce time stamp
             if f.read(1) != b"\x00":
-                stamps[k] = struct.unpack("<d", f.read(8))[0]
+                stamps.append(struct.unpack("<d", f.read(8))[0])
             else:
-                stamps[k] = s.last_timestamp + s.tdiff
-            s.last_timestamp = stamps[k]
+                stamps.append(s.last_timestamp + s.tdiff)
+            s.last_timestamp = stamps[-1]
             # read the values
-            for ch in range(s.nchns):
+            sample = []
+            for _ in range(s.nchns):
                 nbytes = _read_varlen_int(f)
                 raw = f.read(nbytes)
                 if len(raw) < nbytes:
                     raise EOFError("unexpected end of file in samples chunk")
-                values[k][ch] = raw.decode(errors="replace")
+                sample.append(raw.decode(errors="replace"))
+            values.append(sample)
+        stamps = np.array(stamps, dtype=np.float64)
     else:
         # Subtract [Tag] (2 bytes), [StreamId] (4 bytes) and the encoded sample count.
         nbytes = chunklen - 6 - count_size
@@ -790,6 +863,76 @@ def _detect_clock_resets(
     return segments
 
 
+def _find_clock_restart(time_stamps, current, following):
+    """Find the first time stamp after a clock restarted at a lower value.
+
+    The time stamps of the current segment can also be close to the start of the
+    following segment, for example if a recording is started soon after the computer.
+
+    Args:
+        time_stamps : 1D array of time stamps, starting in the current segment.
+        current : tuple of the first and last clock time of the current segment.
+        following : tuple of the first and last clock time of the following segment.
+
+    Returns:
+        index : index of the first time stamp of the following segment, or the number
+          of time stamps if they all belong to the current segment.
+    """
+
+    def distance(segment):
+        return np.abs(time_stamps - np.clip(time_stamps, *segment))
+
+    # Time stamps drop together with the clock
+    drop = (current[1] - following[0]) / 2
+    index = np.flatnonzero(np.diff(time_stamps) < -drop) + 1
+    if index.size == 0:
+        # There is no such drop if one of the segments contains no (or few) samples
+        index = np.flatnonzero(distance(following) < distance(current))
+    return index[0].item() if index.size else len(time_stamps)
+
+
+def _offsets_before_samples(stream, segments, tolerance=10):
+    """Return the number of clock offsets preceding each sample in the file.
+
+    A recording program writes samples and clock offsets in the order in which they
+    arrive, so a sample between two clock offsets of a segment belongs to it. Other
+    programs may write the chunks in a different order.
+
+    Args:
+        stream : StreamData
+        segments : list of tuples of the first and last clock offset index of each
+          segment.
+        tolerance : maximum distance of a sample from the clock times of its segment,
+          in seconds (default: 10).
+
+    Returns:
+        counts : 1D array with one value per sample, or None if the order of the chunks
+          does not agree with the time stamps.
+    """
+    if not stream.chunk_positions:
+        return None
+    counts = np.repeat(*zip(*stream.chunk_positions))
+    if len(counts) != len(stream.time_stamps):
+        return None
+    # the order says nothing if the samples are not between the clock offsets
+    if np.all((counts == 0) | (counts == len(stream.clock_times))):
+        return None
+    for first, last in segments:
+        # samples which cannot belong to another segment
+        lower = first + 1 if first else 0
+        upper = last if last < len(stream.clock_times) - 1 else last + 1
+        start = np.searchsorted(counts, lower, side="left")
+        stop = np.searchsorted(counts, upper, side="right")
+        time_stamps = stream.time_stamps[start:stop]
+        if time_stamps.size and (
+            time_stamps.min() < stream.clock_times[first] - tolerance
+            or time_stamps.max() > stream.clock_times[last] + tolerance
+            or np.any(np.diff(time_stamps) < -tolerance)
+        ):
+            return None
+    return counts
+
+
 def _clock_sync(
     streams,
     handle_clock_resets=True,
@@ -858,11 +1001,31 @@ def _clock_sync(
                     (0, len(stream.time_stamps) - 1)  # inclusive
                 )
             else:
-                # Assumes time-stamps are monotonically increasing
+                # Assumes time-stamps are monotonically increasing in each segment
                 ts_start = 0
-                for coef_i, range_i in zip(coef, ranges):
+                clock_ranges = [(clock_times[i], clock_times[j]) for i, j in ranges]
+                counts = _offsets_before_samples(stream, ranges)
+                for k, (coef_i, range_i) in enumerate(zip(coef, ranges)):
                     stop = range_i[1] + 1
-                    if stop < len(clock_times):
+                    if stop < len(clock_times) and (
+                        clock_times[stop] < clock_times[range_i[1]]
+                    ):
+                        # the restart lies between these two samples
+                        earliest, latest = ts_start, len(stream.time_stamps)
+                        if counts is not None:
+                            earliest = max(ts_start, np.searchsorted(counts, stop))
+                            latest = max(
+                                earliest, np.searchsorted(counts, stop, side="right")
+                            )
+                        # include one more sample on both sides to find a drop there
+                        first = max(ts_start, earliest - 1)
+                        ts_stop = first + _find_clock_restart(
+                            stream.time_stamps[first : latest + 1],
+                            clock_ranges[k],
+                            clock_ranges[k + 1],
+                        )
+                        ts_stop = int(min(max(ts_stop, earliest), latest))
+                    elif stop < len(clock_times):
                         # Break at the first time-stamp that is closer to the next
                         # clock-time than the end of the current clock segment
                         current_end_t = clock_times[range_i[1]]
@@ -1015,42 +1178,43 @@ def _jitter_removal(
 
 
 # noinspection PyTypeChecker
-def _robust_fit(A, y, rho=1, iters=1000):
+def _robust_fit(A, y, iters=1000, tol=1e-9):
     """Perform a robust linear regression using the Huber loss function.
 
-    solves the following problem via ADMM for x:
+    solves the following problem via iteratively reweighted least squares for x:
         minimize 1/2*sum(huber(A*x - y))
+
+    The size of outliers does not affect the number of iterations. The ADMM solver used
+    by the Matlab importer moves the fitted values by about 1 per iteration at most, so
+    it stops far from the solution if there are large outliers.
 
     Args:
         A : design matrix
         y : target variable
-        rho : augmented Lagrangian variable (default: 1)
-        iters : number of iterations to perform (default: 1000)
+        iters : maximum number of iterations to perform (default: 1000)
+        tol : stop when no fitted value changes by more than this (default: 1e-9)
 
     Returns:
         x : solution for x
-
-    Based on the ADMM Matlab codes also found at:
-    http://www.stanford.edu/~boyd/papers/distr_opt_stat_learning_admm.html
     """
     A = np.copy(A)  # don't mutate input.
     offset = np.min(A[:, 1])
     A[:, 1] -= offset
-    L = np.linalg.cholesky(np.dot(A.T, A))
-    # the x-update solves (A'A) x = A'(y + z - u), so precompute (A'A)^-1 A'
-    P = np.linalg.solve(L.T, np.linalg.solve(L, A.T))
-    # the z-update is the Huber proximal operator, which makes the u-update
-    # u = d - z = clip(d, -thresh, thresh) / (1 + rho), so z - u = d - 2u
-    thresh = 1 + 1 / rho
-    u = np.zeros_like(y)
-    z_minus_u = np.zeros_like(y)
-    x = np.zeros(A.shape[1])
+    # also center the targets, so that rounding errors of large values stay below tol
+    center = np.median(y)
+    y = y - center
+    weights = np.ones(len(y))
+    fitted = np.full(len(y), np.inf)
     for k in range(iters):
-        x = np.dot(P, y + z_minus_u)
-        d = np.dot(A, x) - y + u
-        u = np.clip(d, -thresh, thresh) / (1 + rho)
-        z_minus_u = d - 2 * u
-    x[0] -= x[1] * offset
+        WA = A * weights[:, np.newaxis]
+        L = np.linalg.cholesky(np.dot(A.T, WA))
+        x = np.linalg.solve(L.T, np.linalg.solve(L, np.dot(WA.T, y)))
+        previous, fitted = fitted, np.dot(A, x)
+        if np.max(np.abs(fitted - previous)) <= tol:
+            break
+        # residuals above 1 only have a linear influence
+        weights = 1 / np.maximum(1, np.abs(fitted - y))
+    x[0] += center - x[1] * offset
     return x
 
 
@@ -1140,7 +1304,13 @@ def parse_chunks(chunks):
     streams = []
     for chunk in chunks:
         if chunk["tag"] == 2:  # stream header chunk
-            streams.append(_streaminfo(chunk["stream_id"], chunk))
+            try:
+                streams.append(_streaminfo(chunk["stream_id"], chunk))
+            except (KeyError, TypeError, ValueError) as e:
+                logger.error(
+                    f"found likely XDF file corruption ({e!r}), ignoring stream "
+                    f"{chunk['stream_id']} with corrupted StreamHeader."
+                )
     return streams
 
 
@@ -1180,10 +1350,27 @@ def _read_chunks(f):
             chunk["nbytes"] = _read_varlen_int(f)
         except EOFError:
             return
+        except RuntimeError as e:
+            # the file is damaged here, so continue at the next boundary like load_xdf
+            logger.error(
+                f"found likely XDF file corruption ({e}), scanning forward to next "
+                "boundary chunk."
+            )
+            if not _scan_forward(f):
+                return
+            continue
         tag = f.read(2)
         if len(tag) < 2:  # the file ends inside the chunk tag
             return
         chunk["tag"] = struct.unpack("<H", tag)[0]
+        if chunk["nbytes"] < _min_chunk_length(chunk["tag"]):
+            logger.error(
+                f"found likely XDF file corruption (chunk length {chunk['nbytes']} is "
+                "too short), scanning forward to next boundary chunk."
+            )
+            if not _scan_forward(f):
+                return
+            continue
         if chunk["tag"] in [2, 3, 4, 6]:
             stream_id = f.read(4)
             if len(stream_id) < 4:  # the file ends inside the stream id
@@ -1191,13 +1378,26 @@ def _read_chunks(f):
             chunk["stream_id"] = struct.unpack("<I", stream_id)[0]
             if chunk["tag"] == 2:  # parse StreamHeader chunk
                 # if you edit, check for consistency with parsing in load_xdf
-                msg = f.read(chunk["nbytes"] - 6).decode("utf-8", "replace")
-                xml = fromstring(msg)
+                msg = _read(f, chunk["nbytes"] - 6).decode("utf-8", "replace")
+                try:
+                    xml = fromstring(msg)
+                except ParseError as e:
+                    logger.error(
+                        f"found likely XDF file corruption ({e}), ignoring stream "
+                        f"{chunk['stream_id']} with corrupted StreamHeader."
+                    )
+                    continue
                 chunk = {**chunk, **_parse_streamheader(xml)}
-            else:  # skip remaining chunk contents
-                f.seek(chunk["nbytes"] - 6, 1)
+                remaining = 0
+            else:
+                remaining = chunk["nbytes"] - 6
         else:
-            f.seek(chunk["nbytes"] - 2, 1)  # skip remaining chunk contents
+            remaining = chunk["nbytes"] - 2
+        try:
+            f.seek(remaining, 1)  # skip remaining chunk contents
+        except (OSError, OverflowError, ValueError):  # the length can be too large
+            logger.error("found likely XDF file corruption, reached end of file.")
+            return
         yield chunk
 
 

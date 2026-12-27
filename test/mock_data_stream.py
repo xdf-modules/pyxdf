@@ -89,6 +89,8 @@ class MockStreamData:
             else:
                 self.time_series = np.array(time_series, dtype=fmt)
                 self.nchans = self.time_series.shape[1]
+        # Unknown order of the chunks in the file
+        self.chunk_positions = []
         # Validate clock offset data
         if clock_times is not None:
             if not isinstance(clock_times, list):

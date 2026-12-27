@@ -1059,12 +1059,23 @@ def _clock_sync(
 
 def _sort_irregular(streams):
     """Sort samples in irregular-rate streams by their time stamps."""
-    for stream in streams.values():
+    for stream_id, stream in streams.items():
         if stream.srate != 0 or len(stream.time_stamps) <= 1:
             continue
         if np.all(stream.time_stamps[:-1] <= stream.time_stamps[1:]):
             continue
         order = np.argsort(stream.time_stamps, kind="stable")
+        # Clock segments are index ranges (inclusive) in the original sample order. They
+        # stay valid if all samples are sorted within their segment.
+        for start, end in stream.clock_segments:
+            indices = order[start : end + 1]
+            if indices.min() < start or indices.max() > end:
+                logger.warning(
+                    f"Stream {stream_id}: Omitting clock-segments, because sorting mixed "
+                    "samples from before and after a clock reset"
+                )
+                stream.clock_segments = []
+                break
         stream.time_stamps = stream.time_stamps[order]
         if stream.fmt == "string":
             stream.time_series = [stream.time_series[i] for i in order]

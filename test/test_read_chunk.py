@@ -476,11 +476,21 @@ def test_sort_irregular_empty_or_single_sample(nsamples):
     np.testing.assert_array_equal(streams[0]["time_series"], data)
 
 
-def test_sort_irregular_with_clock_sync_and_reset():
-    """Irregular streams are sorted by synchronized time stamps after clock reset."""
+@pytest.mark.parametrize(
+    ("offset", "expected_times", "expected_ids", "expected_segments"),
+    [
+        (10.0, [0.0, 2.0, 20.0, 21.0], [2, 1, 4, 3], [(0, 1), (2, 3)]),
+        # the samples after the reset lie between those before it
+        (-8.5, [0.0, 1.5, 2.0, 2.5], [2, 4, 1, 3], []),
+    ],
+)
+def test_sort_irregular_with_clock_sync_and_reset(
+    offset, expected_times, expected_ids, expected_segments, caplog
+):
+    """Clock segments are kept only if sorting does not mix their samples."""
     data = np.array([[1], [2], [3], [4]], dtype=np.int16)
-    # Segment 1 (local ~100s, offset -100s -> synced ~0s) with out-of-order samples;
-    # Segment 2 (local ~10s after clock reset, offset +10s -> synced ~20s).
+    # The first two samples (local ~100s, offset -100s) are synchronized to ~0s, the
+    # clock restarts, and the last two samples have local time stamps of ~10s.
     stamps = np.array([102.0, 100.0, 11.0, 10.0])
     chunks = [
         _samples(data[:2], stamps[:2], [True, True]),
@@ -489,19 +499,21 @@ def test_sort_irregular_with_clock_sync_and_reset():
     raw = _make_file("int16", 1, chunks, srate=0) + (
         _clock_offset(99.0, -100.0)
         + _clock_offset(103.0, -100.0)
-        + _clock_offset(9.0, 10.0)
-        + _clock_offset(12.0, 10.0)
+        + _clock_offset(9.0, offset)
+        + _clock_offset(12.0, offset)
     )
 
-    streams, _ = load_xdf(
+    (stream,), _ = load_xdf(
         io.BytesIO(raw),
         synchronize_clocks=True,
         sort_irregular=True,
     )
-    np.testing.assert_allclose(
-        streams[0]["time_stamps"], [0.0, 2.0, 20.0, 21.0], atol=1e-12
-    )
-    np.testing.assert_array_equal(streams[0]["time_series"], [[2], [1], [4], [3]])
+    np.testing.assert_allclose(stream["time_stamps"], expected_times, atol=1e-12)
+    np.testing.assert_array_equal(stream["time_series"][:, 0], expected_ids)
+    assert stream["info"]["clock_segments"] == expected_segments
+    assert ("Omitting clock-segments" in caplog.text) == (not expected_segments)
+
+
 @pytest.mark.parametrize("offset", [0, 1e6, 1.7e9])
 def test_robust_fit_converges_for_large_offsets(offset, monkeypatch):
     """Large clock offsets do not require more iterations."""

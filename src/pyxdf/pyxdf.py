@@ -1084,8 +1084,8 @@ def _sort_irregular(streams):
             indices = order[start : end + 1]
             if indices.min() < start or indices.max() > end:
                 logger.warning(
-                    f"Stream {stream_id}: Omitting clock-segments, because sorting mixed "
-                    "samples from before and after a clock reset"
+                    f"Stream {stream_id}: Omitting clock-segments, because sorting "
+                    "mixed samples from before and after a clock reset"
                 )
                 stream.clock_segments = []
                 omitted.add(stream_id)

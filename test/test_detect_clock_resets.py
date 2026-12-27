@@ -94,7 +94,13 @@ def test_clock_no_resets_with_jitter():
 
 
 @pytest.mark.parametrize(
-    "time_thresh_stds, time_thresh_secs, value_thresh_stds, value_thresh_secs, expected",
+    (
+        "time_thresh_stds",
+        "time_thresh_secs",
+        "value_thresh_stds",
+        "value_thresh_secs",
+        "expected",
+    ),
     [
         (5, 5, 10, 5, [(0, 0), (1, 4)]),
         (2.71e16, 5, 10, 5, [(0, 4)]),
@@ -134,7 +140,13 @@ def test_clock_jumps_forward(
 
 
 @pytest.mark.parametrize(
-    "time_thresh_stds, time_thresh_secs, value_thresh_stds, value_thresh_secs, expected",
+    (
+        "time_thresh_stds",
+        "time_thresh_secs",
+        "value_thresh_stds",
+        "value_thresh_secs",
+        "expected",
+    ),
     [
         (5, 5, 10, 5, [(0, 0), (1, 4)]),
         (142, 5, 10, 5, [(0, 4)]),
@@ -179,7 +191,13 @@ def test_clock_jumps_forward_with_jitter(
 
 
 @pytest.mark.parametrize(
-    "time_thresh_stds, time_thresh_secs, value_thresh_stds, value_thresh_secs, expected",
+    (
+        "time_thresh_stds",
+        "time_thresh_secs",
+        "value_thresh_stds",
+        "value_thresh_secs",
+        "expected",
+    ),
     [
         (5, 5, 10, 5, [(0, 4), (5, 9)]),
         (312, 5, 10, 5, [(0, 9)]),
@@ -224,7 +242,13 @@ def test_clock_jumps_forward_with_jitter_eq_len(
 
 
 @pytest.mark.parametrize(
-    "time_thresh_stds, time_thresh_secs, value_thresh_stds, value_thresh_secs, expected",
+    (
+        "time_thresh_stds",
+        "time_thresh_secs",
+        "value_thresh_stds",
+        "value_thresh_secs",
+        "expected",
+    ),
     [
         # Negative time intervals are always resets
         (np.inf, np.inf, np.inf, np.inf, [(0, 0), (1, 4)]),
@@ -261,7 +285,13 @@ def test_clock_jumps_backward(
 
 
 @pytest.mark.parametrize(
-    "time_thresh_stds, time_thresh_secs, value_thresh_stds, value_thresh_secs, expected",
+    (
+        "time_thresh_stds",
+        "time_thresh_secs",
+        "value_thresh_stds",
+        "value_thresh_secs",
+        "expected",
+    ),
     [
         # Negative time intervals are always resets
         [np.inf, np.inf, np.inf, np.inf, [(0, 0), (1, 4)]],
@@ -303,7 +333,13 @@ def test_clock_jumps_backward_with_jitter(
 
 
 @pytest.mark.parametrize(
-    "time_thresh_stds, time_thresh_secs, value_thresh_stds, value_thresh_secs, expected",
+    (
+        "time_thresh_stds",
+        "time_thresh_secs",
+        "value_thresh_stds",
+        "value_thresh_secs",
+        "expected",
+    ),
     [
         # Negative time intervals are always resets
         [np.inf, np.inf, np.inf, np.inf, [(0, 4), (5, 9)]],

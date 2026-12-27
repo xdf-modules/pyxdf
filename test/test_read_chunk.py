@@ -79,10 +79,10 @@ def _make_stream(fmt="float32", nchns=3, nsamples=200, chunk_size=10, mode="all"
     return data, stamps, chunks
 
 
-def _make_file(fmt, nchns, chunks, len_deltas=None):
+def _make_file(fmt, nchns, chunks, len_deltas=None, srate=SRATE):
     hdr = (
         "<?xml version='1.0'?><info><name>Test</name><type>EEG</type>"
-        f"<channel_count>{nchns}</channel_count><nominal_srate>{SRATE}</nominal_srate>"
+        f"<channel_count>{nchns}</channel_count><nominal_srate>{srate}</nominal_srate>"
         f"<channel_format>{fmt}</channel_format></info>"
     ).encode()
     parts = [
@@ -386,6 +386,134 @@ def test_scan_forward_signature_across_blocks(offset, nblocks):
     f = io.BytesIO(b"\x00" * start + signature + b"next chunk")
     assert _scan_forward(f)
     assert f.read() == b"next chunk"
+
+
+@pytest.mark.parametrize("sort_irregular", [False, True])
+def test_sort_irregular_numeric(sort_irregular):
+    """Irregular numeric streams are sorted stably only when sort_irregular=True."""
+    data = np.array([[10, 1], [20, 2], [30, 3], [40, 4]], dtype=np.float32)
+    stamps = np.array([3.0, 1.0, 2.0, 1.0])
+    chunks = [
+        _samples(data[:2], stamps[:2], [True, True]),
+        _samples(data[2:], stamps[2:], [True, True]),
+    ]
+    raw = _make_file("float32", 2, chunks, srate=0)
+
+    streams, _ = load_xdf(
+        io.BytesIO(raw),
+        synchronize_clocks=False,
+        sort_irregular=sort_irregular,
+    )
+    stream = streams[0]
+    expected_order = [1, 3, 2, 0] if sort_irregular else [0, 1, 2, 3]
+    assert stream["time_series"].dtype == np.float32
+    np.testing.assert_array_equal(stream["time_stamps"], stamps[expected_order])
+    np.testing.assert_array_equal(stream["time_series"], data[expected_order])
+
+
+def test_sort_irregular_string():
+    """Irregular string streams are sorted by time stamp when sort_irregular=True."""
+    rows = [
+        (3.0, [b"c1", b"c2"]),
+        (1.0, [b"a1", b"a2"]),
+        (2.0, [b"b1", b"b2"]),
+        (1.0, [b"a3", b"a4"]),
+    ]
+    chunk = _varlen(len(rows)) + b"".join(
+        b"\x08" + struct.pack("<d", ts) + b"".join(_varlen(len(v)) + v for v in vals)
+        for ts, vals in rows
+    )
+    raw = _make_file("string", 2, [chunk], srate=0)
+
+    streams, _ = load_xdf(
+        io.BytesIO(raw),
+        synchronize_clocks=False,
+        sort_irregular=True,
+    )
+    stream = streams[0]
+    np.testing.assert_array_equal(stream["time_stamps"], [1.0, 1.0, 2.0, 3.0])
+    assert stream["time_series"] == [
+        ["a1", "a2"],
+        ["a3", "a4"],
+        ["b1", "b2"],
+        ["c1", "c2"],
+    ]
+
+
+def test_sort_irregular_leaves_regular_stream_unchanged():
+    """Regular streams are not reordered even when sort_irregular=True."""
+    data = np.array([[10], [20], [30]], dtype=np.int16)
+    stamps = np.array([3.0, 1.0, 2.0])
+    chunk = _samples(data, stamps, [True, True, True])
+    raw = _make_file("int16", 1, [chunk], srate=SRATE)
+
+    streams, _ = load_xdf(
+        io.BytesIO(raw),
+        synchronize_clocks=False,
+        dejitter_timestamps=False,
+        sort_irregular=True,
+    )
+    np.testing.assert_array_equal(streams[0]["time_stamps"], stamps)
+    np.testing.assert_array_equal(streams[0]["time_series"], data)
+
+
+@pytest.mark.parametrize("nsamples", [0, 1])
+def test_sort_irregular_empty_or_single_sample(nsamples):
+    """Empty and single-sample irregular streams keep their shape and dtype."""
+    data = np.arange(nsamples * 2, dtype=np.int32).reshape(nsamples, 2)
+    stamps = np.arange(nsamples, dtype=np.float64) + 5.0
+    chunks = [_samples(data, stamps, [True] * nsamples)] if nsamples else []
+    raw = _make_file("int32", 2, chunks, srate=0)
+
+    streams, _ = load_xdf(
+        io.BytesIO(raw),
+        synchronize_clocks=False,
+        sort_irregular=True,
+    )
+    assert streams[0]["time_series"].dtype == np.int32
+    assert streams[0]["time_series"].shape == (nsamples, 2)
+    np.testing.assert_array_equal(streams[0]["time_stamps"], stamps)
+    np.testing.assert_array_equal(streams[0]["time_series"], data)
+
+
+@pytest.mark.parametrize(
+    ("offset", "expected_times", "expected_ids", "expected_segments"),
+    [
+        (10.0, [0.0, 2.0, 20.0, 21.0], [2, 1, 4, 3], [(0, 1), (2, 3)]),
+        # the samples after the reset lie between those before it
+        (-8.5, [0.0, 1.5, 2.0, 2.5], [2, 4, 1, 3], []),
+    ],
+)
+def test_sort_irregular_with_clock_sync_and_reset(
+    offset, expected_times, expected_ids, expected_segments, caplog
+):
+    """Clock segments are kept only if sorting does not mix their samples."""
+    data = np.array([[1], [2], [3], [4]], dtype=np.int16)
+    # The first two samples (local ~100s, offset -100s) are synchronized to ~0s, the
+    # clock restarts, and the last two samples have local time stamps of ~10s.
+    stamps = np.array([102.0, 100.0, 11.0, 10.0])
+    chunks = [
+        _samples(data[:2], stamps[:2], [True, True]),
+        _samples(data[2:], stamps[2:], [True, True]),
+    ]
+    raw = _make_file("int16", 1, chunks, srate=0) + (
+        _clock_offset(99.0, -100.0)
+        + _clock_offset(103.0, -100.0)
+        + _clock_offset(9.0, offset)
+        + _clock_offset(12.0, offset)
+    )
+
+    (stream,), _ = load_xdf(
+        io.BytesIO(raw),
+        synchronize_clocks=True,
+        sort_irregular=True,
+    )
+    np.testing.assert_allclose(stream["time_stamps"], expected_times, atol=1e-12)
+    np.testing.assert_array_equal(stream["time_series"][:, 0], expected_ids)
+    assert stream["info"]["clock_segments"] == expected_segments
+    # there is only one warning about the clock segments
+    assert ("Omitting clock-segments" in caplog.text) == (not expected_segments)
+    assert ("clock-segments differ" in caplog.text) == bool(expected_segments)
 
 
 @pytest.mark.parametrize("offset", [0, 1e6, 1.7e9])

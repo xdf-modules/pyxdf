@@ -1,6 +1,7 @@
 ## [UNRELEASED] - YYYY-MM-DD
 ### Added
 - Add support for Python 3.15 ([#184](https://github.com/xdf-modules/pyxdf/pull/184) by [Clemens Brunner](https://github.com/cbrnr))
+- Add the parameter `sort_irregular` to `load_xdf`, which sorts the samples of irregularly sampled streams by their time stamps ([#208](https://github.com/xdf-modules/pyxdf/pull/208) by [Mark Colley](https://github.com/M-Colley))
 
 ### Removed
 - Drop support for Python 3.10, which has reached end of life ([#184](https://github.com/xdf-modules/pyxdf/pull/184) by [Clemens Brunner](https://github.com/cbrnr))

@@ -118,6 +118,7 @@ def load_xdf(
     synchronize_clocks=True,
     handle_clock_resets=True,
     dejitter_timestamps=True,
+    sort_irregular=False,
     jitter_break_threshold_seconds=1,
     jitter_break_threshold_samples=500,
     clock_reset_threshold_seconds=5,
@@ -165,6 +166,11 @@ def load_xdf(
 
         dejitter_timestamps : Whether to perform jitter removal for regularly sampled
           streams. (default: true)
+
+        sort_irregular : Whether to sort samples of irregularly sampled streams
+          (``nominal_srate == 0``) by their time stamps (after clock synchronization, if
+          enabled). If this mixes samples from before and after a clock reset,
+          ``info["clock_segments"]`` is empty. (default: False)
 
         on_chunk : Function that is called for each chunk of data as it is being
           retrieved from the file; the function is allowed to modify the data (for
@@ -509,6 +515,12 @@ def load_xdf(
             if len(stream.time_stamps) > 0:
                 stream.segments.append((0, len(stream.time_stamps) - 1))  # inclusive
 
+    # IDs of streams whose clock segments are omitted because of sorting
+    omitted = set()
+    if sort_irregular:
+        logger.info("  sorting irregular streams...")
+        omitted = _sort_irregular(temp)
+
     for k, stream in streams.items():
         tmp = temp[k]
         if "stream_id" in stream["info"]:  # this is non-standard
@@ -517,7 +529,11 @@ def load_xdf(
                 "Using the 'stream_id' value {} from the beginning of the StreamHeader "
                 "chunk instead.".format(stream["info"]["stream_id"], k)
             )
-        if synchronize_clocks and tmp.segments != tmp.clock_segments:
+        if (
+            synchronize_clocks
+            and k not in omitted
+            and tmp.segments != tmp.clock_segments
+        ):
             logger.warning(f"Stream {k}: Segments and clock-segments differ")
         stream["info"]["stream_id"] = k
         stream["info"]["effective_srate"] = tmp.effective_srate
@@ -1047,6 +1063,39 @@ def _clock_sync(
                             coef_i[0] + coef_i[1] * stream.time_stamps[ts_slice]
                         )
     return streams
+
+
+def _sort_irregular(streams):
+    """Sort samples in irregular-rate streams by their time stamps.
+
+    Returns:
+        omitted : set of IDs of the streams whose clock segments were omitted.
+    """
+    omitted = set()
+    for stream_id, stream in streams.items():
+        if stream.srate != 0 or len(stream.time_stamps) <= 1:
+            continue
+        if np.all(stream.time_stamps[:-1] <= stream.time_stamps[1:]):
+            continue
+        order = np.argsort(stream.time_stamps, kind="stable")
+        # Clock segments are index ranges (inclusive) in the original sample order. They
+        # stay valid if all samples are sorted within their segment.
+        for start, end in stream.clock_segments:
+            indices = order[start : end + 1]
+            if indices.min() < start or indices.max() > end:
+                logger.warning(
+                    f"Stream {stream_id}: Omitting clock-segments, because sorting "
+                    "mixed samples from before and after a clock reset"
+                )
+                stream.clock_segments = []
+                omitted.add(stream_id)
+                break
+        stream.time_stamps = stream.time_stamps[order]
+        if stream.fmt == "string":
+            stream.time_series = [stream.time_series[i] for i in order]
+        else:
+            stream.time_series = stream.time_series[order]
+    return omitted
 
 
 def _detect_breaks(stream, threshold_seconds=1.0, threshold_samples=500):

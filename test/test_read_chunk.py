@@ -511,7 +511,9 @@ def test_sort_irregular_with_clock_sync_and_reset(
     np.testing.assert_allclose(stream["time_stamps"], expected_times, atol=1e-12)
     np.testing.assert_array_equal(stream["time_series"][:, 0], expected_ids)
     assert stream["info"]["clock_segments"] == expected_segments
+    # there is only one warning about the clock segments
     assert ("Omitting clock-segments" in caplog.text) == (not expected_segments)
+    assert ("clock-segments differ" in caplog.text) == bool(expected_segments)
 
 
 @pytest.mark.parametrize("offset", [0, 1e6, 1.7e9])

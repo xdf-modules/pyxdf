@@ -81,6 +81,19 @@ def test_streams_with_same_name_are_played_completely(monkeypatch):
     assert pushed == [list(range(10)), list(range(100, 110))]
 
 
+def test_play_single_marker(monkeypatch):
+    # The fake clock has not advanced when the first step ends at zero.
+    markers = _stream("markers", [5], [1], 0)
+    assert _play(monkeypatch, [markers], loop=False) == [[1]]
+
+
+def test_play_markers_on_last_step_boundary(monkeypatch):
+    # At 1 Hz the first step ends at 0.5 s, exactly on the last two markers.
+    amp = _stream("amp", [0], [42], 1)
+    markers = _stream("markers", [0, 0.5, 0.5], [1, 2, 3], 0)
+    assert _play(monkeypatch, [amp, markers], loop=False) == [[42], [1, 2, 3]]
+
+
 def test_loop_repeats_stream_that_starts_late(monkeypatch):
     early = _stream("early", range(11), range(11), 1)
     late = _stream("late", range(5, 16), range(100, 111), 1)
